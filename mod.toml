@@ -1,0 +1,15 @@
+schemaVersion = 2
+format = "simoder.authoring"
+
+[metadata]
+id = "simoder.base"
+name = "Simoder Base"
+author = "Simoder contributors"
+version = "0.1.0-alpha"
+description = "Project-authored base infrastructure; critical services unavailable in U3d"
+
+[scripts]
+language = "luau"
+entry = "scripts/init.luau"
+memoryMiB = 8
+budgetMs = 2
