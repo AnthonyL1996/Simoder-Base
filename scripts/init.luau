@@ -1,14 +1,46 @@
---[[ @summary Refuse startup until the real critical service graph is implemented and qualified. ]]
+--[[ @summary Start the actual project-authored critical service graph using private host capabilities. ]]
 local Dag = require("./lib/dag")
+local Values = require("./services/values")
+local Tasks = require("./services/tasks")
+local Lifecycle = require("./services/lifecycle")
+local Registry = require("./services/registry")
+local RuntimeManager = require("./services/runtime-manager")
 local controller = nil
+local exports = {}
 
-return {
-    --[[ @summary Validate actual services; U3d deliberately lacks U3e services and cannot become ready. ]]
-    onEnable = function()
-        controller = Dag.start({}, { "lifecycle", "registry", "runtime-manager", "tasks", "values" })
-    end,
-    --[[ @summary Release graph resources if any were initialized. ]]
-    onDisable = function()
-        if controller then controller.stop(); controller = nil end
-    end,
-}
+--[[ @summary Start real services with deterministic dependencies; the host separately issues readiness. ]]
+exports.onEnable = function()
+    if controller then error("BASE_ALREADY_STARTED", 0) end
+    local host = __simoder_base
+    --[[ @summary Stop an initialized semantic service. @param service Dependency-owned service. ]]
+    local function stop(service) service.stop() end
+    controller = Dag.start({
+        { id = "values", dependencies = {}, critical = true,
+            start = function() return Values.create(host) end },
+        { id = "tasks", dependencies = { "values" }, critical = true,
+            start = function() return Tasks.create(host) end, stop = stop },
+        { id = "lifecycle", dependencies = { "values" }, critical = true,
+            start = function() return Lifecycle.create(host) end, stop = stop },
+        { id = "registry", dependencies = { "tasks", "lifecycle" }, critical = true,
+            start = function() return Registry.create(host) end, stop = stop },
+        { id = "runtime-manager", dependencies = { "registry", "tasks", "lifecycle" }, critical = true,
+            start = function(dependencies)
+                local manager = RuntimeManager.create(host, dependencies)
+                dependencies.registry.install("runtime", manager)
+                return manager
+            end, stop = stop },
+    }, { "values", "tasks", "lifecycle", "registry", "runtime-manager" })
+    exports.services = table.freeze({
+        values = controller.get("values"), tasks = controller.get("tasks"),
+        lifecycle = controller.get("lifecycle"), registry = controller.get("registry"),
+        ["runtime-manager"] = controller.get("runtime-manager"),
+    })
+end
+
+--[[ @summary Remove exports before deterministic reverse cleanup; native closes leases and generations. ]]
+exports.onDisable = function()
+    exports.services = nil
+    if controller then controller.stop(); controller = nil end
+end
+
+return exports

@@ -1,0 +1,117 @@
+--[[ @summary Exercise actual Luau semantic services with explicitly synthetic primitive doubles. Native integration is separate. ]]
+local Values = require("./services/values")
+local Tasks = require("./services/tasks")
+local Lifecycle = require("./services/lifecycle")
+local Registry = require("./services/registry")
+local RuntimeManager = require("./services/runtime-manager")
+local Facade = require("./lib/facade")
+
+return {
+    --[[ @summary Verify forwarding, frozen metadata, filtered callbacks, retirement and no fabricated capabilities. ]]
+    onEnable = function()
+        local queued = {}
+        local terminal = table.freeze({ state = "succeeded", committed = true, result = "fixture-result" })
+        local handle, invocation, copied = {}, {}, {}
+        local current = table.freeze({ epoch = "18446744073709551615", sequence = "2" })
+        local nativeCalls = 0
+        local inputDescriptor = { id = "fixture.echo", kind = "task", inputSchema = "fixture.value.v1",
+            lane = "script", context = "runtime", capability = "fixture-only", maxResultBytes = 64,
+            postcondition = "fixture-confirmed" }
+        local host = {
+            values = {
+                validate = function(wire, schema) assert(wire == "exact-wire" and schema == "fixture.value.v1"); return copied end,
+                wire = function(value) assert(value == copied); return "exact-wire" end,
+            },
+            tasks = {
+                poll = function(value) assert(value == handle); return terminal end,
+                cancel = function(value) assert(value == handle); return nil, "Busy" end,
+                observe = function(value, callback) assert(value == handle); table.insert(queued, callback); return "registration" end,
+                await = function(value) assert(value == handle); return nil, "CoroutineNotRegistered" end,
+            },
+            lifecycle = {
+                snapshot = function() return current end,
+                subscribe = function(callback) table.insert(queued, function() callback(current) end); return "subscription" end,
+            },
+            registry = { descriptors = function() return { inputDescriptor } end },
+            runtime = { run = function(callback) table.insert(queued, callback); return "coroutine" end,
+                request = function(method, value, lease)
+                assert(method == "fixture.echo" and value == copied and lease == invocation)
+                nativeCalls += 1
+                return true
+            end },
+        }
+        local values = Values.create(host)
+        assert(values.validate("exact-wire", "fixture.value.v1") == copied)
+        assert(values.wire(copied) == "exact-wire")
+        assert(not pcall(function() values.wire = nil end))
+        assert(not pcall(Values.create, {}))
+
+        local tasks = Tasks.create(host)
+        local task = tasks.wrap(handle)
+        assert(task.poll() == terminal)
+        local result, reason = task.cancel()
+        assert(result == nil and reason == "Busy")
+        result, reason = task.await()
+        assert(result == nil and reason == "CoroutineNotRegistered")
+        local completed, failed = 0, 0
+        task.onCompleted(function(record) assert(record == terminal); completed += 1 end)
+        task.onFailed(function() failed += 1 end)
+        assert(completed == 0 and failed == 0)
+        queued[1](terminal); queued[2](terminal)
+        assert(completed == 1 and failed == 0)
+        assert(not pcall(task.onCompleted, false))
+
+        local lifecycle = Lifecycle.create(host)
+        assert(lifecycle.snapshot() == current)
+        local observed = nil
+        lifecycle.subscribe(function(record) observed = record end)
+        assert(observed == nil)
+        queued[3]()
+        assert(observed == current)
+
+        local registry = Registry.create(host)
+        assert(registry.resolve("missing") == nil)
+        inputDescriptor.id = "mutated"
+        local descriptor = registry.resolve("fixture.echo")
+        assert(descriptor.id == "fixture.echo")
+        assert(not pcall(function() descriptor.id = "forged" end))
+        assert(not pcall(function() registry.descriptors()[1] = {} end))
+        local manager = RuntimeManager.create(host, { registry = registry, tasks = tasks, lifecycle = lifecycle })
+        registry.install("runtime", manager)
+        assert(registry.manager("runtime") == manager)
+        assert(not pcall(registry.install, "runtime", manager))
+        result, reason = manager.dispatch("missing", copied, invocation)
+        assert(result == nil and reason == "Unavailable" and nativeCalls == 0)
+        assert(manager.dispatch("fixture.echo", copied, invocation) == true and nativeCalls == 1)
+        assert(manager.snapshot() == current)
+        local facadeHost = table.clone(host)
+        facadeHost.runtime = {
+            run = host.runtime.run,
+            request = function(method, value)
+                assert(method == "fixture.echo" and value == copied)
+                return handle
+            end,
+        }
+        local facade = Facade.create(facadeHost)
+        assert(facade.request("fixture.echo", copied).poll() == terminal)
+        assert(facade.values.wire(copied) == "exact-wire" and facade.snapshot() == current)
+        local ran = false
+        facade.run(function() ran = true end)
+        assert(not ran)
+        queued[4]()
+        assert(ran and not pcall(facade.run, false))
+        assert(not pcall(function() facade.values = nil end))
+        local malformedHost = table.clone(host)
+        malformedHost.registry = { descriptors = function() return { [2] = inputDescriptor } end }
+        assert(not pcall(Registry.create, malformedHost))
+        malformedHost.registry = { descriptors = function() return { inputDescriptor, inputDescriptor } end }
+        assert(not pcall(Registry.create, malformedHost))
+        manager.stop(); manager.stop()
+        assert(not pcall(manager.dispatch, "fixture.echo", copied, invocation))
+        tasks.stop()
+        queued[1](terminal)
+        assert(completed == 1 and not pcall(task.poll))
+        lifecycle.stop(); registry.stop()
+        assert(not pcall(lifecycle.snapshot) and not pcall(registry.descriptors))
+    end,
+}

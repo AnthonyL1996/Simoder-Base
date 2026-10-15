@@ -6,7 +6,7 @@ id = "simoder.base"
 name = "Simoder Base"
 author = "Simoder contributors"
 version = "0.1.0-alpha"
-description = "Project-authored base infrastructure; critical services unavailable in U3d"
+description = "Project-authored base semantic services; readiness and authority owned by native host"
 
 [scripts]
 language = "luau"
