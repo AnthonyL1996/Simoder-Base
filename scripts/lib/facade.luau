@@ -10,7 +10,15 @@ function Facade.create(host)
     local lifecycle = Capability.group(host, "lifecycle", { "snapshot", "subscribe" })
     local registry = Capability.group(host, "registry", { "descriptors" })
     local runtime = Capability.group(host, "runtime", { "request", "run" })
+    local permissions = Capability.group(host, "permissions", { "query" })
     return table.freeze({
+        permissions = table.freeze({
+            --[[ @summary Inspect this mod's selected rights without treating pending approval as runtime authority. @param name Exact declared capability name. @return Frozen available/granted/effective/restricted view, or nil and a fixed denial. ]]
+            query = function(name)
+                if type(name) ~= "string" or #name == 0 or #name > 64 then error("BASE_CAPABILITY_INVALID", 0) end
+                return permissions.query(name)
+            end,
+        }),
         values = table.freeze({
             --[[ @summary Decode only through the single native bounded codec. @param wire Tagged text. @param schema Reviewed schema. @return Native copied value. ]]
             validate = function(wire, schema) return values.validate(wire, schema) end,

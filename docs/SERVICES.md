@@ -19,6 +19,18 @@ subscribe/descriptors do not receive the base registry or service objects.
 `scripts/lib/task-facade.luau` is shared source for base and mod-local task
 presentation, so callback filtering and await forwarding have one implementation.
 No closures or tables are moved between independent VM global states.
+`base.permissions.query(name)` returns a frozen mod-local permission view with
+`available`, `granted`, `effective` and `restricted` booleans. The closed names are
+`game.read`, `game.write`, `runtime.observe`, `runtime.mutate`, `filesystem.read`
+and `filesystem.write`; unknown names return `nil, "UnsupportedCapability"`.
+`granted` describes the exact selected approval, while `effective` additionally
+requires current publication and native readiness. During approved entry/onEnable
+the view may be available and granted with `effective = false`: this exposes only
+scalar restricted-mode metadata and permits no live-world read or mutation.
+Revoked, expired, foreign or unavailable sources return an unavailable view.
+The view is not a reusable permission token; native APIs revalidate authority at
+every actual effect and delivery. Feature discovery through `simoder.hasCapability`
+keeps its separate meaning of API presence.
 `run(callback)` asks the native host to schedule a registered coroutine on a later
 turn; ordinary coroutine creation cannot replace that admission path.
 

@@ -6,7 +6,8 @@ local fields = table.freeze({ "id", "kind", "inputSchema", "lane", "context", "c
 --[[ @summary Build an immutable catalog from the private host's reviewed descriptors. @param host Private native capabilities. @return Frozen authoritative registry service. ]]
 function Registry.create(host)
     local native = Capability.group(host, "registry", { "descriptors" })
-    local source = native.descriptors()
+    local source, contract = native.descriptors()
+    if type(contract) ~= "number" or contract ~= 2 then error("BASE_CATALOGUE_CONTRACT_INVALID", 0) end
     if type(source) ~= "table" or getmetatable(source) ~= nil then error("BASE_DESCRIPTOR_INVALID", 0) end
     local count = 0
     for key in pairs(source) do
@@ -36,6 +37,8 @@ function Registry.create(host)
     local managers = {}
     local managerCount = 0
     return table.freeze({
+        --[[ @summary Metadata format only; never readiness, identity or permission authority. ]]
+        catalogueContract = 2,
         --[[ @summary Install one authored singleton during DAG construction. @param id Manager identifier. @param manager Frozen internal service. ]]
         install = function(id, manager)
             if stopped then error("BASE_STOPPED", 0) end

@@ -14,6 +14,7 @@ return {
         local handle, invocation, copied = {}, {}, {}
         local current = table.freeze({ epoch = "18446744073709551615", sequence = "2" })
         local nativeCalls = 0
+        local selected = table.freeze({ available = true, granted = true, effective = false, restricted = true })
         local inputDescriptor = { id = "fixture.echo", kind = "task", inputSchema = "fixture.value.v1",
             lane = "script", context = "runtime", capability = "fixture-only", maxResultBytes = 64,
             postcondition = "fixture-confirmed" }
@@ -32,7 +33,11 @@ return {
                 snapshot = function() return current end,
                 subscribe = function(callback) table.insert(queued, function() callback(current) end); return "subscription" end,
             },
-            registry = { descriptors = function() return { inputDescriptor } end },
+            registry = { descriptors = function() return { inputDescriptor }, 2 end },
+            permissions = { query = function(name)
+                if name ~= "runtime.observe" then return nil, "UnsupportedCapability" end
+                return selected
+            end },
             runtime = { run = function(callback) table.insert(queued, callback); return "coroutine" end,
                 request = function(method, value, lease)
                 assert(method == "fixture.echo" and value == copied and lease == invocation)
@@ -70,6 +75,16 @@ return {
         assert(observed == current)
 
         local registry = Registry.create(host)
+        assert(registry.catalogueContract == 2)
+        assert(not pcall(function() registry.catalogueContract = 1 end))
+        for _, version in ipairs({ 0, 1, 3, "2", false }) do
+            local wrong = table.clone(host)
+            wrong.registry = { descriptors = function() return { inputDescriptor }, version end }
+            assert(not pcall(Registry.create, wrong))
+        end
+        local missing = table.clone(host)
+        missing.registry = { descriptors = function() return { inputDescriptor } end }
+        assert(not pcall(Registry.create, missing))
         assert(registry.resolve("missing") == nil)
         inputDescriptor.id = "mutated"
         local descriptor = registry.resolve("fixture.echo")
@@ -93,6 +108,15 @@ return {
             end,
         }
         local facade = Facade.create(facadeHost)
+        assert(facade.permissions.query("runtime.observe") == selected)
+        assert(selected.available and selected.granted and selected.restricted and not selected.effective)
+        local unknownPermission, permissionReason = facade.permissions.query("unknown")
+        assert(unknownPermission == nil and permissionReason == "UnsupportedCapability")
+        assert(not pcall(facade.permissions.query, false))
+        assert(not pcall(facade.permissions.query, ""))
+        assert(not pcall(facade.permissions.query, string.rep("x", 65)))
+        assert(not pcall(function() facade.permissions.query = nil end))
+        assert(not pcall(function() selected.effective = true end))
         assert(facade.request("fixture.echo", copied).poll() == terminal)
         assert(facade.values.wire(copied) == "exact-wire" and facade.snapshot() == current)
         local ran = false
@@ -102,9 +126,9 @@ return {
         assert(ran and not pcall(facade.run, false))
         assert(not pcall(function() facade.values = nil end))
         local malformedHost = table.clone(host)
-        malformedHost.registry = { descriptors = function() return { [2] = inputDescriptor } end }
+        malformedHost.registry = { descriptors = function() return { [2] = inputDescriptor }, 2 end }
         assert(not pcall(Registry.create, malformedHost))
-        malformedHost.registry = { descriptors = function() return { inputDescriptor, inputDescriptor } end }
+        malformedHost.registry = { descriptors = function() return { inputDescriptor, inputDescriptor }, 2 end }
         assert(not pcall(Registry.create, malformedHost))
         manager.stop(); manager.stop()
         assert(not pcall(manager.dispatch, "fixture.echo", copied, invocation))

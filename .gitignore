@@ -1,3 +1,5 @@
 .analysis/
 build/
 dist/
+__pycache__/
+*.py[cod]

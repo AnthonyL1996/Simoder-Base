@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "files": [
+    {"path": "LICENSE", "notice": true},
+    {"path": "mod.toml", "notice": false},
+    {"path": "scripts/init.luau", "notice": false},
+    {"path": "scripts/lib/capability.luau", "notice": false},
+    {"path": "scripts/lib/dag.luau", "notice": false},
+    {"path": "scripts/lib/facade.luau", "notice": false},
+    {"path": "scripts/lib/task-facade.luau", "notice": false},
+    {"path": "scripts/services/lifecycle.luau", "notice": false},
+    {"path": "scripts/services/registry.luau", "notice": false},
+    {"path": "scripts/services/runtime-manager.luau", "notice": false},
+    {"path": "scripts/services/tasks.luau", "notice": false},
+    {"path": "scripts/services/values.luau", "notice": false}
+  ]
+}

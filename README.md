@@ -13,3 +13,32 @@ The manifest reuses `simoder.authoring` schema version 2: Luau source, 8 MiB VM 
 No standalone executable, network server, compiler download, global service locator or MCP dependency is introduced here. SDK promotion follows actual service conformance, separately.
 
 See [service contract](docs/SERVICES.md) for internal calls. `tests/services.luau` exercises actual service modules using synthetic primitive doubles; it does not prove native authority, execution-lane, quota or cross-VM correctness. Those require the separate Core integration host and evidence.
+
+Ordinary mods can inspect selected versus effective named rights through
+`base.permissions.query(name)`, including a nonauthorizing restricted-mode view
+before activation. See the [permission query contract](docs/SERVICES.md).
+
+
+## Offline artifact candidates
+
+The Base-owned Windows developer packager produces deterministic USTAR candidates
+from the explicit `package-files.json` membership. It never installs, downloads or
+turns generated provenance into native runtime trust. See [offline packaging](docs/PACKAGING.md)
+for the bounded profile, ordinary-source checks, fresh output and actual Core
+reader roundtrip tests. End users do not need Python or this build tool.
+
+
+## Catalogue contract 2
+
+Base 0.2.0-alpha requires the private native registry descriptors call to return
+contract marker 2 as its second result. Missing or mismatched markers fail startup;
+there is no implicit legacy fallback. The frozen registry exposes
+`catalogueContract = 2` as metadata only. Native Core separately validates selected
+Base content, generation, actual services and the genuine runtime source.
+The marker cannot grant readiness or permissions.
+
+The native SDK metadata constants live in `Native/catalogue_v2.h`. The reserved
+`base.catalogue.snapshot` operation still requires actual current runtime.observe
+authority and the existing Root4 task/result/disclosure lifecycle. It does not
+invoke registered providers. This source change alone does not establish dynamic
+provider registration, tool backend parity or installed-client qualification.
