@@ -1,15 +1,15 @@
 # Offline Base artifact candidates
 
-The Windows developer tool `tools/package_base.py` produces a deterministic,
-unapproved Base archive candidate. Python is a developer build prerequisite;
-the runtime and end users do not need it. The tool never downloads, installs,
-updates Core selection, grants permissions or modifies an installed Base.
+The Rust developer tool `simoder-base-packager` (owned by `Simoder-DevTools/crates/simoder-base-packager`) produces a deterministic,
+unapproved Base archive candidate from this pure-Luau repository. The runtime and end users do not need developer build tools.
+The tool never downloads, installs, updates Core selection, grants permissions or modifies an installed Base.
 
-From a prepared checkout, choose an existing ordinary local staging parent and
+From a prepared checkout, run from `Simoder-DevTools` and choose an existing ordinary local staging parent and
 a fresh immediate child name:
 
 ```powershell
-python -I tools/package_base.py --source C:\work\Simoder-Base --output C:\stage\base-candidate
+cargo run --release --bin simoder-base-packager -- --source C:\work\Simoder-Base --output C:\stage\base-candidate
+cargo run --release --bin simoder-base-reader -- C:\stage\base-candidate\base.tar C:\stage\reader-receipt --source C:\work\Simoder-Base
 ```
 
 `package-files.json` explicitly selects source membership and notice status.
@@ -51,11 +51,11 @@ map. Core's `SelectedBaseDependency` must never be synthesized from this emitted
 sidecar, an imported archive or current installed files. Official source URLs
 and signed Beta publishing remain separate decisions.
 
-`tests/test_package_base.py` exercises the real Windows builder, ordinary
-writer conflict, hardlinks, actual junction rejection and an actual
-post-enumeration junction race. It preserves its private result tree and invokes
-the actual Core `Snapshot::Capture` roundtrip executable against independently
-selected native pins, not generated provenance. It also checks determinism,
-license preservation, unknown selectors, no-overwrite, foreign maps and altered
-archive bytes. These are source/package checks; they do not qualify installation,
-updates, uninstall, recovery, Base VM startup, a game or a real MCP client.
+`Simoder-DevTools/crates/simoder-base-packager/tests/base_tests.rs` exercises the real Windows builder,
+Luau 0.654 VM execution of `tests/runner.luau` and `tests/services.luau`,
+actual Core `Snapshot::Capture` roundtrip verification against independently
+selected native pins (not generated provenance), determinism,
+license preservation, unknown/duplicate selectors, no-overwrite, unselected script members,
+traversal attempts, foreign maps and altered archive bytes.
+These are source/package checks; they do not qualify installation,
+updates, uninstall, recovery, Base VM startup in the game or a real MCP client.

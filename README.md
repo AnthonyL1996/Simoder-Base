@@ -21,11 +21,11 @@ before activation. See the [permission query contract](docs/SERVICES.md).
 
 ## Offline artifact candidates
 
-The Base-owned Windows developer packager produces deterministic USTAR candidates
+The offline developer packager (`simoder-base-packager` in `Simoder-DevTools`) produces deterministic USTAR candidates
 from the explicit `package-files.json` membership. It never installs, downloads or
 turns generated provenance into native runtime trust. See [offline packaging](docs/PACKAGING.md)
 for the bounded profile, ordinary-source checks, fresh output and actual Core
-reader roundtrip tests. End users do not need Python or this build tool.
+reader roundtrip tests (`simoder-base-reader` and `cargo test --workspace` inside `Simoder-DevTools`). End users do not need a build toolchain; `Simoder-Base` itself is pure Luau.
 
 
 ## Catalogue contract 2

@@ -20,14 +20,15 @@ subscribe/descriptors do not receive the base registry or service objects.
 presentation, so callback filtering and await forwarding have one implementation.
 No closures or tables are moved between independent VM global states.
 `base.permissions.query(name)` returns a frozen mod-local permission view with
-`available`, `granted`, `effective` and `restricted` booleans. The closed names are
+`available`, `selected`, `granted`, `effective` and `restricted` booleans. The closed names are
 `game.read`, `game.write`, `runtime.observe`, `runtime.mutate`, `filesystem.read`
 and `filesystem.write`; unknown names return `nil, "UnsupportedCapability"`.
+`selected` and `available` describe whether the capability is declared/present for the mod;
 `granted` describes the exact selected approval, while `effective` additionally
-requires current publication and native readiness. During approved entry/onEnable
-the view may be available and granted with `effective = false`: this exposes only
+requires current publication, non-restricted mode and native readiness. During approved entry/onEnable
+the view may be available/selected and granted with `effective = false` and `restricted = true`: this exposes only
 scalar restricted-mode metadata and permits no live-world read or mutation.
-Revoked, expired, foreign or unavailable sources return an unavailable view.
+Pending, revoked, expired, foreign or unavailable sources return an ungranted/unavailable view or a sanitized denial (`"Revoked"`, `"Expired"`, `"Denied"`).
 The view is not a reusable permission token; native APIs revalidate authority at
 every actual effect and delivery. Feature discovery through `simoder.hasCapability`
 keeps its separate meaning of API presence.
@@ -39,9 +40,10 @@ turn; ordinary coroutine creation cannot replace that admission path.
 | `values.validate(wire, schema)` and `values.wire(value)` | Forward to the single native strict codec; no JSON parser or integer-to-double conversion in Luau. Native values preserve exact 64-bit tags, null, lists, maps and untrusted reference syntax. |
 | `tasks.wrap(handle)` | Produce frozen `poll`, `cancel`, `onCompleted`, `onFailed`, `await` presentation closures over the same opaque native record. No terminal-state cache or second task is created. |
 | `lifecycle.snapshot()` / `subscribe(callback)` | Forward current copied publication and atomic initial-then-ordered subscription to native origin-bound primitives. Native checks epochs and generations. |
-| `registry.descriptors()` / `resolve(id)` | Snapshot and freeze a bounded reviewed catalog. Discovery is not a grant. Unknown methods remain unavailable. |
+| `registry.descriptors()` / `resolve(id)` | Snapshot and freeze a bounded reviewed catalog requiring exact `catalogueContract = 2`. Discovery is not a grant. Unknown methods remain unavailable. |
 | `registry.install(id, manager)` / `manager(id)` | Own one bounded dictionary of authored singleton managers. This private object is never injected into other mod VMs. |
 | `runtime-manager.dispatch(method, value, invocation)` | Resolve the declared task method then forward the existing unforgeable native invocation and reserved task. It does not enqueue a second task or replace the originating mod identity. |
+| `runtime-manager.observeSession(task, expectedGeneration, lease)` | Retain and compose only the original Core-issued session observation for the current task and generation. Performs no Lua reconstruction or replay of game observations; fails closed on stale generation, revocation, stop, malformed records or payloads exceeding 1 MiB. Core issuer, MCP transport and game acceptance remain separate gates. |
 
 `exports.services` becomes available to the private native host only after the
 whole graph starts. Its service objects are frozen. The export is removed before

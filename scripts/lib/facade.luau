@@ -2,6 +2,14 @@
 local TaskFacade = require("./task-facade")
 local Capability = require("./capability")
 local Facade = {}
+local knownCapabilities = table.freeze({
+    ["game.read"] = true,
+    ["game.write"] = true,
+    ["runtime.observe"] = true,
+    ["runtime.mutate"] = true,
+    ["filesystem.read"] = true,
+    ["filesystem.write"] = true,
+})
 
 --[[ @summary Bind reviewed project-authored facade code to native capabilities for one actual mod VM. @param host Native immutable primitive table. @return Frozen mod-local facade. ]]
 function Facade.create(host)
@@ -13,10 +21,41 @@ function Facade.create(host)
     local permissions = Capability.group(host, "permissions", { "query" })
     return table.freeze({
         permissions = table.freeze({
-            --[[ @summary Inspect this mod's selected rights without treating pending approval as runtime authority. @param name Exact declared capability name. @return Frozen available/granted/effective/restricted view, or nil and a fixed denial. ]]
+            --[[ @summary Inspect this mod's selected rights without treating pending approval as runtime authority. @param name Exact declared capability name. @return Frozen selected/available/granted/effective/restricted view, or nil and a fixed denial. ]]
             query = function(name)
                 if type(name) ~= "string" or #name == 0 or #name > 64 then error("BASE_CAPABILITY_INVALID", 0) end
-                return permissions.query(name)
+                if not knownCapabilities[name] then return nil, "UnsupportedCapability" end
+                local view, denial = permissions.query(name)
+                if view == nil then
+                    return nil, (type(denial) == "string" and #denial > 0) and denial or "UnsupportedCapability"
+                end
+                if type(view) ~= "table" or getmetatable(view) ~= nil then
+                    error("BASE_PERMISSION_VIEW_INVALID", 0)
+                end
+                local available = rawget(view, "available")
+                local selected = rawget(view, "selected")
+                if available == nil then available = selected end
+                if selected == nil then selected = available end
+                local granted = rawget(view, "granted")
+                local effective = rawget(view, "effective")
+                local restricted = rawget(view, "restricted")
+                if type(available) ~= "boolean"
+                    or type(selected) ~= "boolean"
+                    or type(granted) ~= "boolean"
+                    or type(effective) ~= "boolean"
+                    or type(restricted) ~= "boolean" then
+                    error("BASE_PERMISSION_VIEW_INVALID", 0)
+                end
+                if effective and (not available or not selected or not granted or restricted) then
+                    error("BASE_PERMISSION_VIEW_INVALID", 0)
+                end
+                return table.freeze({
+                    available = available,
+                    selected = selected,
+                    granted = granted,
+                    effective = effective,
+                    restricted = restricted,
+                })
             end,
         }),
         values = table.freeze({
