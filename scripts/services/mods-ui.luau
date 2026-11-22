@@ -12,7 +12,12 @@ local BASE_GENERATION = 1
 local STRINGS = {
     en = {
         triggerLabel = "Mods",
+        regionTriggerLabel = "Region Mods",
         modalTitle = "Simoder — Mods & Native DLL Security",
+        regionModalTitlePrefix = "Region Mods — ",
+        regionNotice = "Per-region mod context: changes here apply only when playing this region without leaking into other regions.",
+        regionOnBadge = "REGION ON",
+        regionOffBadge = "REGION OFF",
         refreshLabel = "Refresh",
         closeLabel = "Close",
         nativeHeader = "Native DLL Modules (Unrestricted Machine Code)",
@@ -39,7 +44,12 @@ local STRINGS = {
     },
     pl = {
         triggerLabel = "Mody",
+        regionTriggerLabel = "Mody regionu",
         modalTitle = "Simoder — Mody i bezpieczeństwo natywnych DLL",
+        regionModalTitlePrefix = "Mody regionu — ",
+        regionNotice = "Kontekst modów regionu: zmiany tutaj dotyczą wyłącznie wybranego regionu i nie przenoszą się na inne regiony.",
+        regionOnBadge = "WŁ. W REGIONIE",
+        regionOffBadge = "WYŁ. W REGIONIE",
         refreshLabel = "Odśwież",
         closeLabel = "Zamknij",
         nativeHeader = "Moduły natywne DLL (nieograniczony kod maszynowy)",
@@ -86,6 +96,8 @@ exports.create = function(host, uiManager)
     local stopped = false
     local modalOpen = false
     local activeTab = "native"
+    local activeRegion = nil
+    local regionOverrides = {}
     local searchQuery = ""
     local feedbackMsg = nil
     local lastLocale = "en-us"
@@ -122,11 +134,25 @@ exports.create = function(host, uiManager)
         return count
     end
 
+    local function fetchRegionOverrides()
+        if not activeRegion or not hostMods or type(hostMods.getRegionMods) ~= "function" then
+            regionOverrides = {}
+            return
+        end
+        local ok, res = pcall(hostMods.getRegionMods, activeRegion.id)
+        if ok and type(res) == "table" then
+            regionOverrides = res
+        else
+            regionOverrides = {}
+        end
+    end
+
     local function computeRenderKey(locale)
         local parts = {
             tostring(locale),
             tostring(modalOpen),
             tostring(activeTab),
+            tostring(activeRegion and activeRegion.id or ""),
             tostring(searchQuery),
             tostring(feedbackMsg or ""),
             tostring(snapshot.baseReady),
@@ -246,30 +272,62 @@ exports.create = function(host, uiManager)
             local displayName = tostring(m.name or id)
             local haystack = string.lower(displayName .. " " .. id)
             if needle == "" or string.find(haystack, needle, 1, true) then
-                local cardChildren = {
-                    UiKit.Row({
-                        UiKit.Text(displayName .. " v" .. tostring(m.version or "0.0.0")),
-                        UiKit.Badge(string.upper(tostring(m.state or "unknown")), UiKit.Tones.Muted),
-                    }),
-                }
-                if type(m.diagnostic) == "string" and #m.diagnostic > 0 then
-                    table.insert(cardChildren, UiKit.MutedText(m.diagnostic))
-                end
-                if m.canEnable == true or m.canDisable == true then
-                    local nextEnabled = (m.canEnable == true)
-                    local toggleId = "mod_toggle_" .. id
-                    actionMap[toggleId] = { kind = "toggle_mod", modId = id, enabled = nextEnabled }
-                    local ctor = nextEnabled and UiKit.PrimaryButton or UiKit.Button
-                    table.insert(cardChildren, ctor({
-                        id = toggleId,
-                        label = nextEnabled and t.enableLabel or t.disableLabel,
-                        action = "toggle_mod",
+                if activeRegion ~= nil then
+                    local regEnabled = regionOverrides[id]
+                    if regEnabled == nil then
+                        regEnabled = (m.state == "active")
+                    end
+                    local toggleId = "reg_mod_toggle_" .. id
+                    actionMap[toggleId] = {
+                        kind = "toggle_region_mod",
+                        regionId = activeRegion.id,
+                        modId = id,
+                        enabled = not regEnabled,
+                    }
+                    local ctor = regEnabled and UiKit.Button or UiKit.PrimaryButton
+                    table.insert(authCards, UiKit.Panel({
+                        id = "auth_card_" .. id,
+                        children = {
+                            UiKit.Row({
+                                UiKit.Text(displayName .. " v" .. tostring(m.version or "0.0.0")),
+                                UiKit.Badge(
+                                    regEnabled and t.regionOnBadge or t.regionOffBadge,
+                                    regEnabled and UiKit.Tones.Primary or UiKit.Tones.Muted
+                                ),
+                            }),
+                            ctor({
+                                id = toggleId,
+                                label = regEnabled and t.disableLabel or t.enableLabel,
+                                action = "toggle_region_mod",
+                            }),
+                        },
+                    }))
+                else
+                    local cardChildren = {
+                        UiKit.Row({
+                            UiKit.Text(displayName .. " v" .. tostring(m.version or "0.0.0")),
+                            UiKit.Badge(string.upper(tostring(m.state or "unknown")), UiKit.Tones.Muted),
+                        }),
+                    }
+                    if type(m.diagnostic) == "string" and #m.diagnostic > 0 then
+                        table.insert(cardChildren, UiKit.MutedText(m.diagnostic))
+                    end
+                    if m.canEnable == true or m.canDisable == true then
+                        local nextEnabled = (m.canEnable == true)
+                        local toggleId = "mod_toggle_" .. id
+                        actionMap[toggleId] = { kind = "toggle_mod", modId = id, enabled = nextEnabled }
+                        local ctor = nextEnabled and UiKit.PrimaryButton or UiKit.Button
+                        table.insert(cardChildren, ctor({
+                            id = toggleId,
+                            label = nextEnabled and t.enableLabel or t.disableLabel,
+                            action = "toggle_mod",
+                        }))
+                    end
+                    table.insert(authCards, UiKit.Panel({
+                        id = "auth_card_" .. id,
+                        children = cardChildren,
                     }))
                 end
-                table.insert(authCards, UiKit.Panel({
-                    id = "auth_card_" .. id,
-                    children = cardChildren,
-                }))
             end
         end
         if #authCards == 0 then
@@ -300,29 +358,36 @@ exports.create = function(host, uiManager)
             },
         })
 
-        table.insert(bodyChildren, UiKit.Tabs({
-            id = "mods_tabs",
-            activeTab = activeTab,
-            action = "switch_tab",
-            tabs = {
-                UiKit.Tab({
-                    id = "native",
-                    label = t.tabNative,
-                    badge = pendingNative > 0 and tostring(pendingNative) or nil,
-                    children = { nativeSection },
-                }),
-                UiKit.Tab({
-                    id = "mods",
-                    label = t.tabMods,
-                    badge = tostring(#snapshot.authoringMods + 1),
-                    children = { modsSection },
-                }),
-            },
-        }))
+        local modalTitle = t.modalTitle
+        if activeRegion ~= nil then
+            modalTitle = t.regionModalTitlePrefix .. activeRegion.name .. " (#" .. activeRegion.id .. ")"
+            table.insert(bodyChildren, UiKit.Notice(t.regionNotice))
+            table.insert(bodyChildren, modsSection)
+        else
+            table.insert(bodyChildren, UiKit.Tabs({
+                id = "mods_tabs",
+                activeTab = activeTab,
+                action = "switch_tab",
+                tabs = {
+                    UiKit.Tab({
+                        id = "native",
+                        label = t.tabNative,
+                        badge = pendingNative > 0 and tostring(pendingNative) or nil,
+                        children = { nativeSection },
+                    }),
+                    UiKit.Tab({
+                        id = "mods",
+                        label = t.tabMods,
+                        badge = tostring(#snapshot.authoringMods + 1),
+                        children = { modsSection },
+                    }),
+                },
+            }))
+        end
 
         return UiKit.Modal({
             id = "mods_modal_root",
-            title = t.modalTitle,
+            title = modalTitle,
             closeAction = "close_mods",
             body = bodyChildren,
             footer = {
@@ -404,6 +469,16 @@ exports.create = function(host, uiManager)
             else
                 feedbackMsg = "Revoked native DLL: " .. spec.modId
             end
+        elseif spec.kind == "toggle_region_mod" and type(hostMods.setRegionModEnabled) == "function" then
+            local ok, res = pcall(hostMods.setRegionModEnabled, spec.regionId, spec.modId, spec.enabled)
+            if ok and type(res) == "table" and res.ok == false then
+                feedbackMsg = tostring(res.error or "Failed changing region mod state")
+            elseif not ok then
+                feedbackMsg = tostring(res)
+            else
+                feedbackMsg = nil
+            end
+            fetchRegionOverrides()
         elseif spec.kind == "toggle_mod" and type(hostMods.setEnabled) == "function" then
             local ok, res = pcall(hostMods.setEnabled, spec.modId, spec.enabled)
             if ok and type(res) == "table" and res.ok == false then
@@ -419,10 +494,27 @@ exports.create = function(host, uiManager)
     end
 
     local function handleTriggerEvent(ev)
-        if type(ev) == "table" and ev.action == "open_mods" then
+        if type(ev) ~= "table" then return end
+        if ev.action == "open_mods" then
+            activeRegion = nil
+            regionOverrides = {}
             modalOpen = true
             feedbackMsg = nil
             fetchSnapshot()
+            syncPatches(true)
+        elseif ev.action == "open_region_mods" then
+            local raw = type(ev.value) == "string" and ev.value or ""
+            local regId = string.match(raw, '"regionId"%s*:%s*"([^"]+)"') or "default"
+            local regName = string.match(raw, '"regionName"%s*:%s*"([^"]*)"')
+            if not regName or #regName == 0 then
+                regName = "Region " .. regId
+            end
+            activeRegion = { id = regId, name = regName }
+            activeTab = "mods"
+            modalOpen = true
+            feedbackMsg = nil
+            fetchSnapshot()
+            fetchRegionOverrides()
             syncPatches(true)
         end
     end
@@ -463,6 +555,21 @@ exports.create = function(host, uiManager)
                 }),
             }, handleTriggerEvent)
         end
+
+        uiManager.registerPatch({
+            patchId = "mods-trigger-region",
+            ownerModId = BASE_MOD_ID,
+            ownerGeneration = BASE_GENERATION,
+            view = "main.menu",
+            slot = "region.actions",
+            op = "append",
+            priority = 100,
+            node = UiKit.Button({
+                id = "mods_region_trigger_btn",
+                label = t.regionTriggerLabel,
+                action = "open_region_mods",
+            }),
+        }, handleTriggerEvent)
 
         if modalOpen then
             uiManager.registerPatch({
