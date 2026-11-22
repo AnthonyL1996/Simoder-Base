@@ -11,6 +11,27 @@ local Tones = table.freeze({
     Scroll = "scroll",
 })
 
+local NativeClasses = table.freeze({
+    Backdrop = "Progress_Back",
+    PanelBackground = "Panel_Background",
+    PanelFlatBottom = "Panel_flatFill_Bottom",
+    PanelHeader = "Panel_Header",
+    HeaderBg = "FE_Header_BG",
+    RecessedTile = "Browse_Tile_Recessed_SharpCorners",
+    InsetFrame = "FE_Inset_Frame_Transparent",
+    RolloverRecessed = "Rollover_Recessed",
+    RolloverText = "Rollover_TextBackground",
+    Divider = "HUD_Palette_Divider",
+    TabBar = "FE-MainPanelNavContainer",
+    TabButton = "Tab_Button_Horizonal_Gradient",
+    TabButtonActive = "Tab_Btm_Normal_Rounded",
+    Button = "cButton cButtonNormal",
+    HeaderTitle = "Header_20_Center_Upper",
+    SectionTitle = "Header_12_Center_Upper",
+    ButtonLabel = "Head_11_CR_Vmid_UC",
+    BodyText = "Body_12_Left",
+})
+
 local function buttonNode(opts)
     assert(type(opts) == "table", "UI_KIT_BUTTON_TABLE_REQUIRED")
     return {
@@ -20,6 +41,7 @@ local function buttonNode(opts)
         badge = opts.badge,
         action = opts.action,
         tone = opts.tone,
+        className = opts.className,
         disabled = opts.disabled == true,
     }
 end
@@ -32,6 +54,7 @@ local function panelNode(opts)
         label = opts.label,
         text = opts.text,
         tone = opts.tone,
+        className = opts.className,
         children = opts.children or {},
     }
 end
@@ -45,6 +68,7 @@ local function rowNode(optsOrChildren)
         kind = "row",
         id = opts.id,
         tone = opts.tone,
+        className = opts.className,
         children = opts.children or {},
     }
 end
@@ -74,12 +98,14 @@ local function modalNode(opts)
         id = opts.id,
         label = opts.title or opts.label,
         action = opts.closeAction or opts.action,
+        className = opts.className,
         children = children,
     }
 end
 
 local UiKit = {
     Tones = Tones,
+    NativeClasses = NativeClasses,
     Button = buttonNode,
     PrimaryButton = function(opts)
         local copy = table.clone(opts)
@@ -104,6 +130,7 @@ local UiKit = {
             label = opts.label,
             action = opts.action,
             tone = opts.tone,
+            className = opts.className,
             checked = opts.checked == true,
             disabled = opts.disabled == true,
         }
@@ -131,6 +158,7 @@ local UiKit = {
             placeholder = opts.placeholder,
             action = opts.action,
             tone = opts.tone,
+            className = opts.className,
             disabled = opts.disabled == true,
         }
     end,
@@ -144,6 +172,7 @@ local UiKit = {
             options = opts.options or {},
             action = opts.action,
             tone = opts.tone,
+            className = opts.className,
             disabled = opts.disabled == true,
         }
     end,
@@ -159,6 +188,7 @@ local UiKit = {
             step = opts.step or 1,
             action = opts.action,
             tone = opts.tone,
+            className = opts.className,
             disabled = opts.disabled == true,
         }
     end,
@@ -171,6 +201,7 @@ local UiKit = {
             checked = opts.checked == true,
             action = opts.action,
             tone = opts.tone,
+            className = opts.className,
             disabled = opts.disabled == true,
         }
     end,
@@ -182,6 +213,7 @@ local UiKit = {
             value = opts.activeTab or opts.value,
             action = opts.action,
             tone = opts.tone,
+            className = opts.className,
             children = opts.tabs or opts.children or {},
         }
     end,
@@ -193,6 +225,7 @@ local UiKit = {
             label = opts.label,
             badge = opts.badge,
             action = opts.action,
+            className = opts.className,
             children = opts.children or {},
         }
     end,
@@ -206,23 +239,24 @@ local UiKit = {
             min = opts.min or 0,
             max = opts.max or 100,
             tone = opts.tone,
+            className = opts.className,
         }
     end,
     Row = rowNode,
-    Text = function(text, tone)
-        return { kind = "text", text = text, tone = tone }
+    Text = function(text, tone, className)
+        return { kind = "text", text = text, tone = tone, className = className }
     end,
-    Title = function(text, id)
-        return { kind = "text", id = id, label = text, text = text, tone = Tones.Title }
+    Title = function(text, id, className)
+        return { kind = "text", id = id, label = text, text = text, tone = Tones.Title, className = className }
     end,
-    MutedText = function(text)
-        return { kind = "text", text = text, tone = Tones.Muted }
+    MutedText = function(text, className)
+        return { kind = "text", text = text, tone = Tones.Muted, className = className }
     end,
-    Badge = function(label, tone)
-        return { kind = "badge", label = label, tone = tone or Tones.Muted }
+    Badge = function(label, tone, className)
+        return { kind = "badge", label = label, tone = tone or Tones.Muted, className = className }
     end,
-    Divider = function()
-        return { kind = "divider" }
+    Divider = function(className)
+        return { kind = "divider", className = className }
     end,
     Modal = modalNode,
 }
