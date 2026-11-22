@@ -8,10 +8,13 @@
     {"path": "scripts/lib/dag.luau", "notice": false},
     {"path": "scripts/lib/facade.luau", "notice": false},
     {"path": "scripts/lib/task-facade.luau", "notice": false},
+    {"path": "scripts/lib/ui-kit.luau", "notice": false},
     {"path": "scripts/services/lifecycle.luau", "notice": false},
+    {"path": "scripts/services/mods-ui.luau", "notice": false},
     {"path": "scripts/services/registry.luau", "notice": false},
     {"path": "scripts/services/runtime-manager.luau", "notice": false},
     {"path": "scripts/services/tasks.luau", "notice": false},
+    {"path": "scripts/services/ui-manager.luau", "notice": false},
     {"path": "scripts/services/values.luau", "notice": false}
   ]
 }

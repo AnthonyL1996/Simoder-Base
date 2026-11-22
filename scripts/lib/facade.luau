@@ -1,6 +1,7 @@
 --[[ @summary Create mod-local presentation over private native origin-bound transport. ]]
 local TaskFacade = require("./task-facade")
 local Capability = require("./capability")
+local UiKit = require("./ui-kit")
 local Facade = {}
 local knownCapabilities = table.freeze({
     ["game.read"] = true,
@@ -19,7 +20,11 @@ function Facade.create(host)
     local registry = Capability.group(host, "registry", { "descriptors" })
     local runtime = Capability.group(host, "runtime", { "request", "run" })
     local permissions = Capability.group(host, "permissions", { "query" })
-    return table.freeze({
+    local ui = nil
+    if rawget(host, "ui") ~= nil then
+        ui = Capability.group(host, "ui", { "register", "update", "remove", "observeViews", "listConflicts" })
+    end
+    local exported = {
         permissions = table.freeze({
             --[[ @summary Inspect this mod's selected rights without treating pending approval as runtime authority. @param name Exact declared capability name. @return Frozen selected/available/granted/effective/restricted view, or nil and a fixed denial. ]]
             query = function(name)
@@ -84,7 +89,18 @@ function Facade.create(host)
         end,
         --[[ @summary Inspect reviewed metadata; discovery grants no permission. @return Copied descriptor sequence. ]]
         descriptors = function() return registry.descriptors() end,
-    })
+    }
+    if ui then
+        exported.ui = table.freeze({
+            kit = UiKit,
+            register = function(descriptor, handler) return ui.register(descriptor, handler) end,
+            update = function(patchId, node, priority) return ui.update(patchId, node, priority) end,
+            remove = function(patchId) return ui.remove(patchId) end,
+            observeViews = function() return ui.observeViews() end,
+            listConflicts = function() return ui.listConflicts() end,
+        })
+    end
+    return table.freeze(exported)
 end
 
 return table.freeze(Facade)

@@ -1,0 +1,535 @@
+-- Built-in Simoder Mods UI & Native DLL Trust Approval service for Simoder-Base.
+-- Built strictly on top of services/ui-manager (using Simoder's own compositional patch API)
+-- and private host.mods bindings (__simoder_base.mods). Never exposed via mod facades.
+
+local UiKit = require("../lib/ui-kit")
+
+local exports = {}
+
+local BASE_MOD_ID = "simoder.base"
+local BASE_GENERATION = 1
+
+local STRINGS = {
+    en = {
+        triggerLabel = "Mods",
+        modalTitle = "Simoder — Mods & Native DLL Security",
+        refreshLabel = "Refresh",
+        closeLabel = "Close",
+        nativeHeader = "Native DLL Modules (Unrestricted Machine Code)",
+        nativeNotice = "Native .dll mods execute unrestricted Win32 code outside the Luau sandbox. Verify each SHA-256 digest before granting trust.",
+        noNativeMods = "No native .dll mods discovered under mods/.",
+        installedHeader = "Installed & Script / Data Mods",
+        baseRequiredBadge = "CORE REQUIRED",
+        noAuthoringMods = "No script or property mods discovered yet.",
+        approveLabel = "Approve & Load",
+        denyLabel = "Deny",
+        revokeLabel = "Revoke",
+        enableLabel = "Enable",
+        disableLabel = "Disable",
+        statusPending = "PENDING APPROVAL",
+        statusActive = "ACTIVE",
+        statusDenied = "DENIED",
+        statusFailed = "FAILED",
+        shaPrefix = "SHA-256: ",
+        entryPrefix = "DLL: ",
+        tabNative = "Native DLLs",
+        tabMods = "Installed Mods",
+        searchPlaceholder = "Filter mods by name or ID...",
+        noMatchingMods = "No mods match the current filter.",
+    },
+    pl = {
+        triggerLabel = "Mody",
+        modalTitle = "Simoder — Mody i bezpieczeństwo natywnych DLL",
+        refreshLabel = "Odśwież",
+        closeLabel = "Zamknij",
+        nativeHeader = "Moduły natywne DLL (nieograniczony kod maszynowy)",
+        nativeNotice = "Natywne mody .dll działają poza piaskownicą Luau. Zweryfikuj sumę SHA-256 każdego pliku przed zatwierdzeniem.",
+        noNativeMods = "Nie wykryto żadnych modów natywnych .dll w katalogu mods/.",
+        installedHeader = "Zainstalowane mody skryptowe i danych",
+        baseRequiredBadge = "WYMAGANY BAZOWY",
+        noAuthoringMods = "Nie wykryto jeszcze modów skryptowych ani zasobów.",
+        approveLabel = "Zatwierdź i załaduj",
+        denyLabel = "Odrzuć",
+        revokeLabel = "Cofnij zgodę",
+        enableLabel = "Włącz",
+        disableLabel = "Wyłącz",
+        statusPending = "OCZEKUJE NA ZGODĘ",
+        statusActive = "AKTYWNY",
+        statusDenied = "ODRZUCONY",
+        statusFailed = "BŁĄD",
+        shaPrefix = "SHA-256: ",
+        entryPrefix = "DLL: ",
+        tabNative = "Natywne DLL",
+        tabMods = "Zainstalowane mody",
+        searchPlaceholder = "Filtruj mody po nazwie lub ID...",
+        noMatchingMods = "Żaden mod nie pasuje do filtra.",
+    },
+}
+
+local function stringsForLocale(locale)
+    if type(locale) == "string" and string.sub(string.lower(locale), 1, 2) == "pl" then
+        return STRINGS.pl
+    end
+    return STRINGS.en
+end
+
+local function nativeStatusText(t, status)
+    if status == "pending-approval" then return t.statusPending, "warning" end
+    if status == "active" then return t.statusActive, "primary" end
+    if status == "denied" then return t.statusDenied, "danger" end
+    if status == "failed" then return t.statusFailed, "danger" end
+    return tostring(status or "unknown"), "muted"
+end
+
+exports.create = function(host, uiManager)
+    local hostMods = (type(host) == "table" and type(host.mods) == "table") and host.mods or nil
+    local stopped = false
+    local modalOpen = false
+    local activeTab = "native"
+    local searchQuery = ""
+    local feedbackMsg = nil
+    local lastLocale = "en-us"
+    local lastRenderKey = ""
+    local actionMap = {}
+    local snapshot = {
+        nativeMods = {},
+        authoringMods = {},
+        baseReady = false,
+    }
+
+    local function fetchSnapshot()
+        if not hostMods or type(hostMods.list) ~= "function" then
+            return snapshot
+        end
+        local ok, result = pcall(hostMods.list)
+        if ok and type(result) == "table" then
+            snapshot = {
+                nativeMods = type(result.nativeMods) == "table" and result.nativeMods or {},
+                authoringMods = type(result.authoringMods) == "table" and result.authoringMods or {},
+                baseReady = result.baseReady == true,
+            }
+        end
+        return snapshot
+    end
+
+    local function countPendingNative()
+        local count = 0
+        for _, m in ipairs(snapshot.nativeMods) do
+            if type(m) == "table" and m.status == "pending-approval" then
+                count += 1
+            end
+        end
+        return count
+    end
+
+    local function computeRenderKey(locale)
+        local parts = {
+            tostring(locale),
+            tostring(modalOpen),
+            tostring(activeTab),
+            tostring(searchQuery),
+            tostring(feedbackMsg or ""),
+            tostring(snapshot.baseReady),
+        }
+        for _, m in ipairs(snapshot.nativeMods) do
+            table.insert(parts, table.concat({
+                "N",
+                tostring(m.modId or ""),
+                tostring(m.status or ""),
+                tostring(m.sha256 or ""),
+                tostring(m.diagnostic or ""),
+            }, ":"))
+        end
+        for _, m in ipairs(snapshot.authoringMods) do
+            table.insert(parts, table.concat({
+                "A",
+                tostring(m.id or ""),
+                tostring(m.state or ""),
+                tostring(m.canEnable),
+                tostring(m.canDisable),
+                tostring(m.diagnostic or ""),
+            }, ":"))
+        end
+        return table.concat(parts, "|")
+    end
+
+    local function buildModalNode(t)
+        actionMap = {}
+        local bodyChildren = {}
+
+        local nativeCards = {}
+        if #snapshot.nativeMods == 0 then
+            table.insert(nativeCards, UiKit.MutedText(t.noNativeMods))
+        else
+            for _, m in ipairs(snapshot.nativeMods) do
+                local modId = tostring(m.modId or "")
+                local sha256 = tostring(m.sha256 or "")
+                local statusLabel, statusTone = nativeStatusText(t, m.status)
+                local rowButtons = {}
+
+                if m.status ~= "active" then
+                    local approveId = "native_approve_" .. modId
+                    actionMap[approveId] = { kind = "approve_native", modId = modId, sha256 = sha256 }
+                    table.insert(rowButtons, UiKit.PrimaryButton({
+                        id = approveId,
+                        label = t.approveLabel,
+                        action = "approve_native",
+                    }))
+                end
+                if m.status == "pending-approval" or m.status == "failed" then
+                    local denyId = "native_deny_" .. modId
+                    actionMap[denyId] = { kind = "deny_native", modId = modId, sha256 = sha256 }
+                    table.insert(rowButtons, UiKit.DangerButton({
+                        id = denyId,
+                        label = t.denyLabel,
+                        action = "deny_native",
+                    }))
+                elseif m.status == "active" then
+                    local revokeId = "native_revoke_" .. modId
+                    actionMap[revokeId] = { kind = "revoke_native", modId = modId }
+                    table.insert(rowButtons, UiKit.DangerButton({
+                        id = revokeId,
+                        label = t.revokeLabel,
+                        action = "revoke_native",
+                    }))
+                end
+
+                local modDetails = {
+                    UiKit.Row({
+                        UiKit.Title(tostring(m.name or modId) .. " v" .. tostring(m.version or "0.0.0")),
+                        UiKit.Badge(statusLabel, statusTone),
+                    }),
+                    UiKit.MutedText(t.entryPrefix .. tostring(m.entry or "") .. " (" .. modId .. ")"),
+                    UiKit.MutedText(t.shaPrefix .. sha256),
+                }
+                if type(m.diagnostic) == "string" and #m.diagnostic > 0 then
+                    table.insert(modDetails, UiKit.Text(m.diagnostic))
+                end
+                if #rowButtons > 0 then
+                    table.insert(modDetails, UiKit.Row(rowButtons))
+                end
+                table.insert(nativeCards, UiKit.Panel({
+                    id = "native_card_" .. modId,
+                    children = modDetails,
+                }))
+            end
+        end
+        table.insert(bodyChildren, UiKit.Panel({
+            children = {
+                UiKit.Title(t.nativeHeader),
+                UiKit.MutedText(t.nativeNotice),
+                UiKit.ScrollPanel({
+                    id = "mods_native_scroll",
+                    children = nativeCards,
+                }),
+            },
+        }))
+
+        local authCards = {}
+        local needle = string.lower(searchQuery)
+        if needle == "" or string.find("simoder base simoder.base", needle, 1, true) then
+            table.insert(authCards, UiKit.Panel({
+                id = "auth_card_simoder.base",
+                children = {
+                    UiKit.Row({
+                        UiKit.Text("Simoder Base (simoder.base)"),
+                        UiKit.Badge(
+                            t.baseRequiredBadge,
+                            snapshot.baseReady and UiKit.Tones.Primary or UiKit.Tones.Danger
+                        ),
+                    }),
+                },
+            }))
+        end
+        for _, m in ipairs(snapshot.authoringMods) do
+            local id = tostring(m.id or "")
+            local displayName = tostring(m.name or id)
+            local haystack = string.lower(displayName .. " " .. id)
+            if needle == "" or string.find(haystack, needle, 1, true) then
+                local cardChildren = {
+                    UiKit.Row({
+                        UiKit.Text(displayName .. " v" .. tostring(m.version or "0.0.0")),
+                        UiKit.Badge(string.upper(tostring(m.state or "unknown")), UiKit.Tones.Muted),
+                    }),
+                }
+                if type(m.diagnostic) == "string" and #m.diagnostic > 0 then
+                    table.insert(cardChildren, UiKit.MutedText(m.diagnostic))
+                end
+                if m.canEnable == true or m.canDisable == true then
+                    local nextEnabled = (m.canEnable == true)
+                    local toggleId = "mod_toggle_" .. id
+                    actionMap[toggleId] = { kind = "toggle_mod", modId = id, enabled = nextEnabled }
+                    local ctor = nextEnabled and UiKit.PrimaryButton or UiKit.Button
+                    table.insert(cardChildren, ctor({
+                        id = toggleId,
+                        label = nextEnabled and t.enableLabel or t.disableLabel,
+                        action = "toggle_mod",
+                    }))
+                end
+                table.insert(authCards, UiKit.Panel({
+                    id = "auth_card_" .. id,
+                    children = cardChildren,
+                }))
+            end
+        end
+        if #authCards == 0 then
+            table.insert(authCards, UiKit.MutedText(#needle > 0 and t.noMatchingMods or t.noAuthoringMods))
+        end
+
+        local pendingNative = countPendingNative()
+        local nativeTabChildren = bodyChildren
+        bodyChildren = {}
+        if type(feedbackMsg) == "string" and #feedbackMsg > 0 then
+            table.insert(bodyChildren, UiKit.Notice(feedbackMsg))
+        end
+
+        local nativeSection = table.remove(nativeTabChildren)
+        local modsSection = UiKit.Panel({
+            children = {
+                UiKit.Title(t.installedHeader),
+                UiKit.Input({
+                    id = "mods_search_input",
+                    value = searchQuery,
+                    placeholder = t.searchPlaceholder,
+                    action = "filter_mods",
+                }),
+                UiKit.ScrollPanel({
+                    id = "mods_authoring_scroll",
+                    children = authCards,
+                }),
+            },
+        })
+
+        table.insert(bodyChildren, UiKit.Tabs({
+            id = "mods_tabs",
+            activeTab = activeTab,
+            action = "switch_tab",
+            tabs = {
+                UiKit.Tab({
+                    id = "native",
+                    label = t.tabNative,
+                    badge = pendingNative > 0 and tostring(pendingNative) or nil,
+                    children = { nativeSection },
+                }),
+                UiKit.Tab({
+                    id = "mods",
+                    label = t.tabMods,
+                    badge = tostring(#snapshot.authoringMods + 1),
+                    children = { modsSection },
+                }),
+            },
+        }))
+
+        return UiKit.Modal({
+            id = "mods_modal_root",
+            title = t.modalTitle,
+            closeAction = "close_mods",
+            body = bodyChildren,
+            footer = {
+                UiKit.Button({
+                    id = "mods_refresh",
+                    label = t.refreshLabel,
+                    action = "refresh_mods",
+                }),
+                UiKit.DangerButton({
+                    id = "mods_close",
+                    label = t.closeLabel,
+                    action = "close_mods",
+                }),
+            },
+        })
+    end
+
+    local syncPatches
+
+    local function handleModalEvent(ev)
+        if type(ev) ~= "table" then return end
+        local action = ev.action
+        local targetId = ev.targetId
+
+        if action == "close_mods" then
+            modalOpen = false
+            feedbackMsg = nil
+            syncPatches(true)
+            return
+        end
+        if action == "refresh_mods" then
+            feedbackMsg = nil
+            fetchSnapshot()
+            syncPatches(true)
+            return
+        end
+        if action == "switch_tab" then
+            local nextTab = (ev.value == "mods" or targetId == "mods") and "mods" or "native"
+            if nextTab ~= activeTab then
+                activeTab = nextTab
+                syncPatches(true)
+            end
+            return
+        end
+        if action == "filter_mods" then
+            searchQuery = type(ev.value) == "string" and ev.value or ""
+            syncPatches(true)
+            return
+        end
+
+        local spec = targetId and actionMap[targetId] or nil
+        if not spec or not hostMods then
+            return
+        end
+        if spec.kind == "approve_native" and type(hostMods.approveNative) == "function" then
+            local ok, res = pcall(hostMods.approveNative, spec.modId, spec.sha256)
+            if ok and type(res) == "table" and res.ok == false then
+                feedbackMsg = tostring(res.error or "Failed approving native DLL")
+            elseif not ok then
+                feedbackMsg = tostring(res)
+            else
+                feedbackMsg = "Approved native DLL: " .. spec.modId
+            end
+        elseif spec.kind == "deny_native" and type(hostMods.denyNative) == "function" then
+            local ok, res = pcall(hostMods.denyNative, spec.modId, spec.sha256)
+            if ok and type(res) == "table" and res.ok == false then
+                feedbackMsg = tostring(res.error or "Failed denying native DLL")
+            elseif not ok then
+                feedbackMsg = tostring(res)
+            else
+                feedbackMsg = "Denied native DLL: " .. spec.modId
+            end
+        elseif spec.kind == "revoke_native" and type(hostMods.revokeNative) == "function" then
+            local ok, res = pcall(hostMods.revokeNative, spec.modId)
+            if ok and type(res) == "table" and res.ok == false then
+                feedbackMsg = tostring(res.error or "Failed revoking native DLL")
+            elseif not ok then
+                feedbackMsg = tostring(res)
+            else
+                feedbackMsg = "Revoked native DLL: " .. spec.modId
+            end
+        elseif spec.kind == "toggle_mod" and type(hostMods.setEnabled) == "function" then
+            local ok, res = pcall(hostMods.setEnabled, spec.modId, spec.enabled)
+            if ok and type(res) == "table" and res.ok == false then
+                feedbackMsg = tostring(res.error or "Failed changing mod state")
+            elseif not ok then
+                feedbackMsg = tostring(res)
+            else
+                feedbackMsg = nil
+            end
+        end
+        fetchSnapshot()
+        syncPatches(true)
+    end
+
+    local function handleTriggerEvent(ev)
+        if type(ev) == "table" and ev.action == "open_mods" then
+            modalOpen = true
+            feedbackMsg = nil
+            fetchSnapshot()
+            syncPatches(true)
+        end
+    end
+
+    syncPatches = function(force)
+        if stopped or not uiManager then return end
+        local key = computeRenderKey(lastLocale)
+        if not force and key == lastRenderKey then
+            return
+        end
+        lastRenderKey = key
+
+        local t = stringsForLocale(lastLocale)
+        local pending = countPendingNative()
+        local badgeText = pending > 0 and tostring(pending) or nil
+        local triggerTone = pending > 0 and "warning" or nil
+
+        local triggerTargets = {
+            { id = "mods-trigger-launcher", view = "launcher.menu" },
+            { id = "mods-trigger-main", view = "main.menu" },
+            { id = "mods-trigger-ingame", view = "ingame.options" },
+        }
+        for _, item in ipairs(triggerTargets) do
+            uiManager.registerPatch({
+                patchId = item.id,
+                ownerModId = BASE_MOD_ID,
+                ownerGeneration = BASE_GENERATION,
+                view = item.view,
+                slot = "menu.actions",
+                op = "append",
+                priority = 100,
+                node = UiKit.Button({
+                    id = "mods_trigger_btn",
+                    label = t.triggerLabel,
+                    badge = badgeText,
+                    action = "open_mods",
+                    tone = triggerTone,
+                }),
+            }, handleTriggerEvent)
+        end
+
+        if modalOpen then
+            uiManager.registerPatch({
+                patchId = "mods-modal",
+                ownerModId = BASE_MOD_ID,
+                ownerGeneration = BASE_GENERATION,
+                view = "*",
+                slot = "modal.overlay",
+                op = "replace_slot",
+                target = "mods_modal",
+                priority = 0,
+                node = buildModalNode(t),
+            }, handleModalEvent)
+        else
+            uiManager.removePatch(BASE_MOD_ID, "mods-modal")
+        end
+    end
+
+    local function tick()
+        if stopped then return nil end
+        fetchSnapshot()
+        if uiManager then
+            local obs = uiManager.observeViews()
+            lastLocale = obs.locale or "en-us"
+            syncPatches(false)
+            return uiManager.pollAndDispatch()
+        end
+        return nil
+    end
+
+    local function stop()
+        if stopped then return end
+        stopped = true
+        if uiManager then
+            pcall(uiManager.revokeOwnerGeneration, BASE_MOD_ID, BASE_GENERATION)
+        end
+    end
+
+    fetchSnapshot()
+    if uiManager then
+        local obs = uiManager.observeViews()
+        lastLocale = obs.locale or "en-us"
+        syncPatches(true)
+        uiManager.flush()
+    end
+
+    return table.freeze({
+        tick = tick,
+        refresh = function()
+            fetchSnapshot()
+            syncPatches(true)
+            if uiManager then uiManager.flush() end
+        end,
+        openModal = function()
+            modalOpen = true
+            fetchSnapshot()
+            syncPatches(true)
+            if uiManager then uiManager.flush() end
+        end,
+        closeModal = function()
+            modalOpen = false
+            syncPatches(true)
+            if uiManager then uiManager.flush() end
+        end,
+        isModalOpen = function() return modalOpen end,
+        stop = stop,
+    })
+end
+
+return exports
