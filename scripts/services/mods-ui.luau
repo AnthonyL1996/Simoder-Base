@@ -41,6 +41,15 @@ local STRINGS = {
         tabMods = "Installed Mods",
         searchPlaceholder = "Filter mods by name or ID...",
         noMatchingMods = "No mods match the current filter.",
+        updateBadge = "UPDATE AVAILABLE",
+        updateAction = "Update",
+        updatingAction = "Updating...",
+        retryAction = "Retry",
+        manualAction = "Install Manually",
+        manualModalTitle = "Manual Update Required",
+        manualInstructions = "This native module or Simoder core binary is currently in use by SimCity.exe and cannot be replaced while running. Download the package and copy the file into the game directory after quitting SimCity.",
+        openDownloadPage = "Open Download Page",
+        checkUpdatesLabel = "Check Updates",
     },
     pl = {
         triggerLabel = "Mody",
@@ -73,6 +82,15 @@ local STRINGS = {
         tabMods = "Zainstalowane mody",
         searchPlaceholder = "Filtruj mody po nazwie lub ID...",
         noMatchingMods = "Żaden mod nie pasuje do filtra.",
+        updateBadge = "DOSTĘPNA AKTUALIZACJA",
+        updateAction = "Aktualizuj",
+        updatingAction = "Aktualizowanie...",
+        retryAction = "Spróbuj ponownie",
+        manualAction = "Zainstaluj ręcznie",
+        manualModalTitle = "Wymagana instalacja ręczna",
+        manualInstructions = "Ten moduł natywny lub rdzeń Simodera jest aktualnie zablokowany przez proces gry SimCity.exe. Pobierz paczkę i podmień plik w folderze gry po wyłączeniu SimCity.",
+        openDownloadPage = "Otwórz stronę pobierania",
+        checkUpdatesLabel = "Sprawdź aktualizacje",
     },
 }
 
@@ -91,7 +109,7 @@ local function nativeStatusText(t, status)
     return tostring(status or "unknown"), "muted"
 end
 
-exports.create = function(host, uiManager)
+exports.create = function(host, uiManager, autoUpdater)
     local hostMods = (type(host) == "table" and type(host.mods) == "table") and host.mods or nil
     local stopped = false
     local modalOpen = false
@@ -100,6 +118,7 @@ exports.create = function(host, uiManager)
     local regionOverrides = {}
     local searchQuery = ""
     local feedbackMsg = nil
+    local manualModalMod = nil
     local lastLocale = "en-us"
     local lastRenderKey = ""
     local actionMap = {}
@@ -151,11 +170,13 @@ exports.create = function(host, uiManager)
         local parts = {
             tostring(locale),
             tostring(modalOpen),
+            tostring(manualModalMod and manualModalMod.modId or ""),
             tostring(activeTab),
             tostring(activeRegion and activeRegion.id or ""),
             tostring(searchQuery),
             tostring(feedbackMsg or ""),
             tostring(snapshot.baseReady),
+            tostring(autoUpdater and autoUpdater.countUpdates() or 0),
         }
         for _, m in ipairs(snapshot.nativeMods) do
             table.insert(parts, table.concat({
@@ -253,25 +274,75 @@ exports.create = function(host, uiManager)
 
         local authCards = {}
         local needle = string.lower(searchQuery)
-        if needle == "" or string.find("simoder base simoder.base", needle, 1, true) then
-            table.insert(authCards, UiKit.Panel({
-                id = "auth_card_simoder.base",
-                children = {
-                    UiKit.Row({
-                        UiKit.Text("Simoder Base (simoder.base)"),
-                        UiKit.Badge(
-                            t.baseRequiredBadge,
-                            snapshot.baseReady and UiKit.Tones.Primary or UiKit.Tones.Danger
-                        ),
-                    }),
-                },
-            }))
+
+        -- If AutoUpdater is active, sort updates on top!
+        local updateCards = {}
+        local regularCards = {}
+
+        local function makeUpdateActionButtons(modId, upd, isNativeOrCore)
+            local rowBtns = {}
+            if isNativeOrCore then
+                local manualId = "manual_update_" .. modId
+                actionMap[manualId] = {
+                    kind = "open_manual_modal",
+                    modId = modId,
+                    url = upd.htmlUrl or upd.downloadUrl or "https://github.com/MiamiCenterPL/Simoder",
+                    version = upd.latestVersion,
+                }
+                table.insert(rowBtns, UiKit.PrimaryButton({
+                    id = manualId,
+                    label = t.updateAction,
+                    action = "open_manual_modal",
+                }))
+            else
+                local updateBtnId = "exec_update_" .. modId
+                actionMap[updateBtnId] = {
+                    kind = "exec_update",
+                    modId = modId,
+                    url = upd.downloadUrl,
+                    targetDir = (modId == "simoder.base" and "mods/simoder.base") or ("mods/" .. modId),
+                }
+                table.insert(rowBtns, UiKit.PrimaryButton({
+                    id = updateBtnId,
+                    label = t.updateAction,
+                    action = "exec_update",
+                }))
+            end
+            return rowBtns
         end
+
+        local baseUpdate = autoUpdater and autoUpdater.getUpdate("simoder.base") or nil
+        if needle == "" or string.find("simoder base simoder.base", needle, 1, true) then
+            local baseChildren = {
+                UiKit.Row({
+                    UiKit.Text("Simoder Base (simoder.base)" .. (baseUpdate and baseUpdate.hasUpdate and (" -> v" .. baseUpdate.latestVersion) or "")),
+                    UiKit.Badge(
+                        (baseUpdate and baseUpdate.hasUpdate) and t.updateBadge or t.baseRequiredBadge,
+                        (baseUpdate and baseUpdate.hasUpdate) and UiKit.Tones.Warning or (snapshot.baseReady and UiKit.Tones.Primary or UiKit.Tones.Danger)
+                    ),
+                }),
+            }
+            if baseUpdate and baseUpdate.hasUpdate and baseUpdate.downloadUrl then
+                local btns = makeUpdateActionButtons("simoder.base", baseUpdate, false)
+                table.insert(baseChildren, UiKit.Row(btns))
+            end
+            local baseCard = UiKit.Panel({
+                id = "auth_card_simoder.base",
+                children = baseChildren,
+            })
+            if baseUpdate and baseUpdate.hasUpdate then
+                table.insert(updateCards, baseCard)
+            else
+                table.insert(regularCards, baseCard)
+            end
+        end
+
         for _, m in ipairs(snapshot.authoringMods) do
             local id = tostring(m.id or "")
             local displayName = tostring(m.name or id)
             local haystack = string.lower(displayName .. " " .. id)
             if needle == "" or string.find(haystack, needle, 1, true) then
+                local modUpdate = autoUpdater and autoUpdater.getUpdate(id) or nil
                 if activeRegion ~= nil then
                     local regEnabled = regionOverrides[id]
                     if regEnabled == nil then
@@ -285,7 +356,7 @@ exports.create = function(host, uiManager)
                         enabled = not regEnabled,
                     }
                     local ctor = regEnabled and UiKit.Button or UiKit.PrimaryButton
-                    table.insert(authCards, UiKit.Panel({
+                    table.insert(regularCards, UiKit.Panel({
                         id = "auth_card_" .. id,
                         children = {
                             UiKit.Row({
@@ -305,31 +376,50 @@ exports.create = function(host, uiManager)
                 else
                     local cardChildren = {
                         UiKit.Row({
-                            UiKit.Text(displayName .. " v" .. tostring(m.version or "0.0.0")),
-                            UiKit.Badge(string.upper(tostring(m.state or "unknown")), UiKit.Tones.Muted),
+                            UiKit.Text(displayName .. " v" .. tostring(m.version or "0.0.0") .. (modUpdate and modUpdate.hasUpdate and (" -> v" .. modUpdate.latestVersion) or "")),
+                            UiKit.Badge(
+                                (modUpdate and modUpdate.hasUpdate) and t.updateBadge or string.upper(tostring(m.state or "unknown")),
+                                (modUpdate and modUpdate.hasUpdate) and UiKit.Tones.Warning or UiKit.Tones.Muted
+                            ),
                         }),
                     }
                     if type(m.diagnostic) == "string" and #m.diagnostic > 0 then
                         table.insert(cardChildren, UiKit.MutedText(m.diagnostic))
                     end
+                    local actionRow = {}
                     if m.canEnable == true or m.canDisable == true then
                         local nextEnabled = (m.canEnable == true)
                         local toggleId = "mod_toggle_" .. id
                         actionMap[toggleId] = { kind = "toggle_mod", modId = id, enabled = nextEnabled }
                         local ctor = nextEnabled and UiKit.PrimaryButton or UiKit.Button
-                        table.insert(cardChildren, ctor({
+                        table.insert(actionRow, ctor({
                             id = toggleId,
                             label = nextEnabled and t.enableLabel or t.disableLabel,
                             action = "toggle_mod",
                         }))
                     end
-                    table.insert(authCards, UiKit.Panel({
+                    if modUpdate and modUpdate.hasUpdate and modUpdate.downloadUrl then
+                        local updateBtns = makeUpdateActionButtons(id, modUpdate, false)
+                        for _, b in ipairs(updateBtns) do table.insert(actionRow, b) end
+                    end
+                    if #actionRow > 0 then
+                        table.insert(cardChildren, UiKit.Row(actionRow))
+                    end
+                    local card = UiKit.Panel({
                         id = "auth_card_" .. id,
                         children = cardChildren,
-                    }))
+                    })
+                    if modUpdate and modUpdate.hasUpdate then
+                        table.insert(updateCards, card)
+                    else
+                        table.insert(regularCards, card)
+                    end
                 end
             end
         end
+
+        for _, c in ipairs(updateCards) do table.insert(authCards, c) end
+        for _, c in ipairs(regularCards) do table.insert(authCards, c) end
         if #authCards == 0 then
             table.insert(authCards, UiKit.MutedText(#needle > 0 and t.noMatchingMods or t.noAuthoringMods))
         end
@@ -385,6 +475,36 @@ exports.create = function(host, uiManager)
             }))
         end
 
+        if manualModalMod ~= nil then
+            return UiKit.Modal({
+                id = "manual_update_modal",
+                title = t.manualModalTitle,
+                closeAction = "close_manual_modal",
+                body = {
+                    UiKit.Notice(t.manualInstructions),
+                    UiKit.Panel({
+                        children = {
+                            UiKit.Text("Target Component: " .. manualModalMod.modId),
+                            UiKit.Text("Latest Version: " .. manualModalMod.version),
+                            UiKit.MutedText("URL: " .. manualModalMod.url),
+                        },
+                    }),
+                },
+                footer = {
+                    UiKit.PrimaryButton({
+                        id = "open_browser_btn",
+                        label = t.openDownloadPage,
+                        action = "open_manual_url",
+                    }),
+                    UiKit.Button({
+                        id = "close_manual_btn",
+                        label = t.closeLabel,
+                        action = "close_manual_modal",
+                    }),
+                },
+            })
+        end
+
         return UiKit.Modal({
             id = "mods_modal_root",
             title = modalTitle,
@@ -415,13 +535,57 @@ exports.create = function(host, uiManager)
         if action == "close_mods" then
             modalOpen = false
             feedbackMsg = nil
+            manualModalMod = nil
             syncPatches(true)
+            return
+        end
+        if action == "close_manual_modal" then
+            manualModalMod = nil
+            syncPatches(true)
+            return
+        end
+        if action == "open_manual_url" and manualModalMod then
+            if autoUpdater and type(autoUpdater.openManualInstallUrl) == "function" then
+                autoUpdater.openManualInstallUrl(manualModalMod.url)
+            end
             return
         end
         if action == "refresh_mods" then
             feedbackMsg = nil
             fetchSnapshot()
+            if autoUpdater and type(autoUpdater.checkAll) == "function" then
+                autoUpdater.checkAll(snapshot.authoringMods)
+            end
             syncPatches(true)
+            return
+        end
+        if action == "open_manual_modal" then
+            local spec = targetId and actionMap[targetId] or nil
+            if spec and spec.kind == "open_manual_modal" then
+                manualModalMod = spec
+            else
+                local mId = (type(ev.value) == "string" and #ev.value > 0) and ev.value or (targetId or "simoder")
+                manualModalMod = {
+                    modId = mId,
+                    version = "latest",
+                    url = "https://github.com/MiamiCenterPL/Simoder",
+                }
+            end
+            syncPatches(true)
+            return
+        end
+        if action == "exec_update" then
+            local spec = targetId and actionMap[targetId] or nil
+            if spec and spec.kind == "exec_update" and autoUpdater then
+                local ok, err = autoUpdater.performUpdate(spec.modId, spec.url, spec.targetDir)
+                if ok then
+                    feedbackMsg = "Successfully updated " .. spec.modId .. "! HotReload applied."
+                else
+                    feedbackMsg = "Update failed: " .. tostring(err)
+                end
+                fetchSnapshot()
+                syncPatches(true)
+            end
             return
         end
         if action == "switch_tab" then
@@ -529,8 +693,16 @@ exports.create = function(host, uiManager)
 
         local t = stringsForLocale(lastLocale)
         local pending = countPendingNative()
-        local badgeText = pending > 0 and tostring(pending) or nil
-        local triggerTone = pending > 0 and "warning" or nil
+        local updateCount = autoUpdater and autoUpdater.countUpdates() or 0
+        local badgeText = nil
+        local triggerTone = nil
+        if updateCount > 0 then
+            badgeText = tostring(updateCount) .. " UP"
+            triggerTone = "warning"
+        elseif pending > 0 then
+            badgeText = tostring(pending)
+            triggerTone = "warning"
+        end
 
         local triggerTargets = {
             { id = "mods-trigger-launcher", view = "launcher.menu" },

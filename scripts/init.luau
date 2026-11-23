@@ -6,6 +6,7 @@ local Lifecycle = require("./services/lifecycle")
 local Registry = require("./services/registry")
 local RuntimeManager = require("./services/runtime-manager")
 local UiManager = require("./services/ui-manager")
+local AutoUpdater = require("./services/auto-updater")
 local ModsUi = require("./services/mods-ui")
 local controller = nil
 local exports = {}
@@ -35,9 +36,13 @@ exports.onEnable = function()
             start = function(dependencies)
                 return UiManager.create(host, dependencies.registry)
             end, stop = stop },
-        { id = "mods-ui", dependencies = { "ui-manager" }, critical = false,
+        { id = "auto-updater", dependencies = {}, critical = false,
+            start = function()
+                return AutoUpdater.create(host)
+            end },
+        { id = "mods-ui", dependencies = { "ui-manager", "auto-updater" }, critical = false,
             start = function(dependencies)
-                return ModsUi.create(host, dependencies["ui-manager"])
+                return ModsUi.create(host, dependencies["ui-manager"], dependencies["auto-updater"])
             end, stop = stop },
     }, { "values", "tasks", "lifecycle", "registry", "runtime-manager" })
     exports.services = table.freeze({
@@ -45,6 +50,7 @@ exports.onEnable = function()
         lifecycle = controller.get("lifecycle"), registry = controller.get("registry"),
         ["runtime-manager"] = controller.get("runtime-manager"),
         ["ui-manager"] = controller.get("ui-manager"),
+        ["auto-updater"] = controller.get("auto-updater"),
         ["mods-ui"] = controller.get("mods-ui"),
     })
 end
