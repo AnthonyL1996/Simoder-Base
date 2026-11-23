@@ -1,6 +1,6 @@
 --!strict
 --[=[
-    AutoUpdater Service for Simoder-Base.
+    @summary AutoUpdater service for Simoder-Base.
     Manages update checking, candidate caching, download, extraction,
     and triggering hot-reloading or manual install dialogues.
 ]=]
@@ -33,7 +33,7 @@ exports.create = function(host: any)
                 id = "simoder.base",
                 version = version,
                 provider = "github",
-                repository = "MiamiCenterPL/Simoder-Base",
+                repository = "SimCity13-Modders/Simoder-Base",
                 channel = "release",
                 isNative = false,
                 isCore = false,
@@ -43,7 +43,7 @@ exports.create = function(host: any)
                 id = "simoder",
                 version = version,
                 provider = "github",
-                repository = "MiamiCenterPL/Simoder",
+                repository = "SimCity13-Modders/Simoder",
                 channel = "release",
                 isNative = true,
                 isCore = true,
@@ -78,7 +78,7 @@ exports.create = function(host: any)
                 id = "simoder.base",
                 version = "0.2.0",
                 provider = "github",
-                repository = "MiamiCenterPL/Simoder-Base",
+                repository = "SimCity13-Modders/Simoder-Base",
                 channel = "release",
                 isNative = false,
             },
@@ -86,7 +86,7 @@ exports.create = function(host: any)
                 id = "simoder",
                 version = "0.2.0",
                 provider = "github",
-                repository = "MiamiCenterPL/Simoder",
+                repository = "SimCity13-Modders/Simoder",
                 channel = "release",
                 isNative = true,
                 isCore = true,

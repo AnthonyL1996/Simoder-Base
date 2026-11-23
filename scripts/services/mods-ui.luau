@@ -286,7 +286,7 @@ exports.create = function(host, uiManager, autoUpdater)
                 actionMap[manualId] = {
                     kind = "open_manual_modal",
                     modId = modId,
-                    url = upd.htmlUrl or upd.downloadUrl or "https://github.com/MiamiCenterPL/Simoder",
+                    url = upd.htmlUrl or upd.downloadUrl or "https://github.com/SimCity13-Modders/Simoder",
                     version = upd.latestVersion,
                 }
                 table.insert(rowBtns, UiKit.PrimaryButton({
@@ -568,7 +568,7 @@ exports.create = function(host, uiManager, autoUpdater)
                 manualModalMod = {
                     modId = mId,
                     version = "latest",
-                    url = "https://github.com/MiamiCenterPL/Simoder",
+                    url = "https://github.com/SimCity13-Modders/Simoder",
                 }
             end
             syncPatches(true)
