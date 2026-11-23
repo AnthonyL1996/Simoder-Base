@@ -16,6 +16,8 @@
     {"path": "scripts/services/tasks.luau", "notice": false},
     {"path": "scripts/services/ui-manager.luau", "notice": false},
     {"path": "scripts/services/values.luau", "notice": false},
-    {"path": "ui/applicator.js", "notice": false}
+    {"path": "ui/applicator.js", "notice": false},
+    {"path": "ui/jsx-runtime.js", "notice": false},
+    {"path": "ui/jsx-runtime.d.ts", "notice": false}
   ]
 }
