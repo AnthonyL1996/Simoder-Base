@@ -258,6 +258,20 @@ local UiKit = {
     Divider = function(className)
         return { kind = "divider", className = className }
     end,
+    Keybind = function(opts)
+        assert(type(opts) == "table", "UI_KIT_KEYBIND_TABLE_REQUIRED")
+        return {
+            kind = "keybind",
+            id = opts.id,
+            label = opts.label,
+            value = opts.value,
+            placeholder = opts.placeholder,
+            action = opts.action,
+            tone = opts.tone,
+            className = opts.className,
+            disabled = opts.disabled == true,
+        }
+    end,
     Modal = modalNode,
 }
 

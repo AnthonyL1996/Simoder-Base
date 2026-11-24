@@ -3,6 +3,7 @@
 -- and private host.mods bindings (__simoder_base.mods). Never exposed via mod facades.
 
 local UiKit = require("../lib/ui-kit")
+local KeybindsView = require("./mods-ui-keybinds")
 
 local exports = {}
 
@@ -27,6 +28,7 @@ local STRINGS = {
         baseRequiredBadge = "CORE REQUIRED",
         noAuthoringMods = "No script or property mods discovered yet.",
         approveLabel = "Approve & Load",
+        approveDevUiLabel = "Approve & Enable",
         denyLabel = "Deny",
         revokeLabel = "Revoke",
         enableLabel = "Enable",
@@ -37,6 +39,8 @@ local STRINGS = {
         statusFailed = "FAILED",
         shaPrefix = "SHA-256: ",
         entryPrefix = "DLL: ",
+        scriptEntryPrefix = "Script: ",
+        devUiBadge = "DEV UI (DOM)",
         tabNative = "Native DLLs",
         tabMods = "Installed Mods",
         searchPlaceholder = "Filter mods by name or ID...",
@@ -50,6 +54,16 @@ local STRINGS = {
         manualInstructions = "This native module or Simoder core binary is currently in use by SimCity.exe and cannot be replaced while running. Download the package and copy the file into the game directory after quitting SimCity.",
         openDownloadPage = "Open Download Page",
         checkUpdatesLabel = "Check Updates",
+        tabKeybinds = "KeyBinds",
+        keybindsHeader = "Mod KeyBinds & Shortcuts",
+        keybindsNotice = "Click a shortcut button to capture a new key combination (Esc cancels, Backspace unbinds). Conflicting bindings are highlighted in red.",
+        noKeybinds = "No mod keybinds registered yet.",
+        keybindsSearchPlaceholder = "Filter keybinds by title, mod, or key...",
+        unboundLabel = "Unbound",
+        resetLabel = "Reset",
+        conflictBadge = "CONFLICT",
+        conflictsWithPrefix = "Conflicts with: ",
+        defaultPrefix = "Default: ",
     },
     pl = {
         triggerLabel = "Mody",
@@ -68,6 +82,7 @@ local STRINGS = {
         baseRequiredBadge = "WYMAGANY BAZOWY",
         noAuthoringMods = "Nie wykryto jeszcze modów skryptowych ani zasobów.",
         approveLabel = "Zatwierdź i załaduj",
+        approveDevUiLabel = "Zatwierdź i włącz",
         denyLabel = "Odrzuć",
         revokeLabel = "Cofnij zgodę",
         enableLabel = "Włącz",
@@ -78,6 +93,8 @@ local STRINGS = {
         statusFailed = "BŁĄD",
         shaPrefix = "SHA-256: ",
         entryPrefix = "DLL: ",
+        scriptEntryPrefix = "Skrypt: ",
+        devUiBadge = "DEV UI (DOM)",
         tabNative = "Natywne DLL",
         tabMods = "Zainstalowane mody",
         searchPlaceholder = "Filtruj mody po nazwie lub ID...",
@@ -91,6 +108,16 @@ local STRINGS = {
         manualInstructions = "Ten moduł natywny lub rdzeń Simodera jest aktualnie zablokowany przez proces gry SimCity.exe. Pobierz paczkę i podmień plik w folderze gry po wyłączeniu SimCity.",
         openDownloadPage = "Otwórz stronę pobierania",
         checkUpdatesLabel = "Sprawdź aktualizacje",
+        tabKeybinds = "Skróty",
+        keybindsHeader = "Skróty klawiszowe modów",
+        keybindsNotice = "Kliknij przycisk skrótu, aby przypisać nową kombinację (Esc anuluje, Backspace odpina). Konflikty są zaznaczone na czerwono.",
+        noKeybinds = "Żaden mod nie zarejestrował jeszcze skrótów klawiszowych.",
+        keybindsSearchPlaceholder = "Filtruj skróty po nazwie, modzie lub klawiszu...",
+        unboundLabel = "Nieprzypisany",
+        resetLabel = "Resetuj",
+        conflictBadge = "KONFLIKT",
+        conflictsWithPrefix = "Konflikt z: ",
+        defaultPrefix = "Domyślnie: ",
     },
 }
 
@@ -111,12 +138,14 @@ end
 
 exports.create = function(host, uiManager, autoUpdater)
     local hostMods = (type(host) == "table" and type(host.mods) == "table") and host.mods or nil
+    local hostKeybinds = (type(host) == "table" and type(host.keybinds) == "table") and host.keybinds or nil
     local stopped = false
     local modalOpen = false
     local activeTab = "native"
     local activeRegion = nil
     local regionOverrides = {}
     local searchQuery = ""
+    local keybindSearchQuery = ""
     local feedbackMsg = nil
     local manualModalMod = nil
     local lastLocale = "en-us"
@@ -124,33 +153,66 @@ exports.create = function(host, uiManager, autoUpdater)
     local actionMap = {}
     local snapshot = {
         nativeMods = {},
+        devUiMods = {},
         authoringMods = {},
+        keybinds = {},
         baseReady = false,
     }
 
     local function fetchSnapshot()
+        local keybindsList = snapshot.keybinds
+        if hostKeybinds and type(hostKeybinds.list) == "function" then
+            local kbOk, kbRes = pcall(hostKeybinds.list)
+            if kbOk and type(kbRes) == "table" then
+                keybindsList = kbRes
+            end
+        end
         if not hostMods or type(hostMods.list) ~= "function" then
+            snapshot.keybinds = keybindsList
             return snapshot
         end
         local ok, result = pcall(hostMods.list)
         if ok and type(result) == "table" then
             snapshot = {
                 nativeMods = type(result.nativeMods) == "table" and result.nativeMods or {},
+                devUiMods = type(result.devUiMods) == "table" and result.devUiMods or {},
                 authoringMods = type(result.authoringMods) == "table" and result.authoringMods or {},
+                keybinds = keybindsList,
                 baseReady = result.baseReady == true,
             }
+        else
+            snapshot.keybinds = keybindsList
         end
         return snapshot
     end
 
-    local function countPendingNative()
+    local function countKeybindConflicts()
         local count = 0
-        for _, m in ipairs(snapshot.nativeMods) do
+        for _, kb in ipairs(snapshot.keybinds) do
+            if type(kb) == "table" and kb.hasConflict == true then
+                count += 1
+            end
+        end
+        return count
+    end
+
+    local function countPendingInList(list)
+        local count = 0
+        if type(list) ~= "table" then return 0 end
+        for _, m in ipairs(list) do
             if type(m) == "table" and m.status == "pending-approval" then
                 count += 1
             end
         end
         return count
+    end
+
+    local function countPendingNative()
+        return countPendingInList(snapshot.nativeMods)
+    end
+
+    local function countPendingDevUi()
+        return countPendingInList(snapshot.devUiMods)
     end
 
     local function fetchRegionOverrides()
@@ -174,6 +236,7 @@ exports.create = function(host, uiManager, autoUpdater)
             tostring(activeTab),
             tostring(activeRegion and activeRegion.id or ""),
             tostring(searchQuery),
+            tostring(keybindSearchQuery),
             tostring(feedbackMsg or ""),
             tostring(snapshot.baseReady),
             tostring(autoUpdater and autoUpdater.countUpdates() or 0),
@@ -181,6 +244,15 @@ exports.create = function(host, uiManager, autoUpdater)
         for _, m in ipairs(snapshot.nativeMods) do
             table.insert(parts, table.concat({
                 "N",
+                tostring(m.modId or ""),
+                tostring(m.status or ""),
+                tostring(m.sha256 or ""),
+                tostring(m.diagnostic or ""),
+            }, ":"))
+        end
+        for _, m in ipairs(snapshot.devUiMods) do
+            table.insert(parts, table.concat({
+                "D",
                 tostring(m.modId or ""),
                 tostring(m.status or ""),
                 tostring(m.sha256 or ""),
@@ -195,6 +267,16 @@ exports.create = function(host, uiManager, autoUpdater)
                 tostring(m.canEnable),
                 tostring(m.canDisable),
                 tostring(m.diagnostic or ""),
+            }, ":"))
+        end
+        for _, kb in ipairs(snapshot.keybinds) do
+            table.insert(parts, table.concat({
+                "K",
+                tostring(kb.id or ""),
+                tostring(kb.boundChord or ""),
+                tostring(kb.hasConflict),
+                tostring(kb.isCustom),
+                tostring(type(kb.conflicts) == "table" and #kb.conflicts or 0),
             }, ":"))
         end
         return table.concat(parts, "|")
@@ -418,6 +500,62 @@ exports.create = function(host, uiManager, autoUpdater)
             end
         end
 
+        for _, m in ipairs(snapshot.devUiMods) do
+            local modId = tostring(m.modId or "")
+            local displayName = tostring(m.name or modId)
+            local haystack = string.lower(displayName .. " " .. modId .. " dev_ui")
+            if needle == "" or string.find(haystack, needle, 1, true) then
+                local sha256 = tostring(m.sha256 or "")
+                local statusLabel, statusTone = nativeStatusText(t, m.status)
+                local rowButtons = {}
+                if m.status ~= "active" then
+                    local approveId = "dev_ui_approve_" .. modId
+                    actionMap[approveId] = { kind = "approve_native", modId = modId, sha256 = sha256 }
+                    table.insert(rowButtons, UiKit.PrimaryButton({
+                        id = approveId,
+                        label = t.approveDevUiLabel,
+                        action = "approve_native",
+                    }))
+                end
+                if m.status == "pending-approval" or m.status == "failed" then
+                    local denyId = "dev_ui_deny_" .. modId
+                    actionMap[denyId] = { kind = "deny_native", modId = modId, sha256 = sha256 }
+                    table.insert(rowButtons, UiKit.DangerButton({
+                        id = denyId,
+                        label = t.denyLabel,
+                        action = "deny_native",
+                    }))
+                elseif m.status == "active" then
+                    local revokeId = "dev_ui_revoke_" .. modId
+                    actionMap[revokeId] = { kind = "revoke_native", modId = modId }
+                    table.insert(rowButtons, UiKit.DangerButton({
+                        id = revokeId,
+                        label = t.revokeLabel,
+                        action = "revoke_native",
+                    }))
+                end
+                local cardChildren = {
+                    UiKit.Row({
+                        UiKit.Title(displayName .. " v" .. tostring(m.version or "0.0.0")),
+                        UiKit.Badge(t.devUiBadge, UiKit.Tones.Warning),
+                        UiKit.Badge(statusLabel, statusTone),
+                    }),
+                    UiKit.MutedText(t.scriptEntryPrefix .. tostring(m.entry or "") .. " (" .. modId .. ")"),
+                    UiKit.MutedText(t.shaPrefix .. sha256),
+                }
+                if type(m.diagnostic) == "string" and #m.diagnostic > 0 then
+                    table.insert(cardChildren, UiKit.Text(m.diagnostic))
+                end
+                if #rowButtons > 0 then
+                    table.insert(cardChildren, UiKit.Row(rowButtons))
+                end
+                table.insert(regularCards, UiKit.Panel({
+                    id = "auth_card_" .. modId,
+                    children = cardChildren,
+                }))
+            end
+        end
+
         for _, c in ipairs(updateCards) do table.insert(authCards, c) end
         for _, c in ipairs(regularCards) do table.insert(authCards, c) end
         if #authCards == 0 then
@@ -425,6 +563,8 @@ exports.create = function(host, uiManager, autoUpdater)
         end
 
         local pendingNative = countPendingNative()
+        local pendingDevUi = countPendingDevUi()
+        local kbConflictCount = countKeybindConflicts()
         local nativeTabChildren = bodyChildren
         bodyChildren = {}
         if type(feedbackMsg) == "string" and #feedbackMsg > 0 then
@@ -448,12 +588,25 @@ exports.create = function(host, uiManager, autoUpdater)
             },
         })
 
+        local keybindsSection = KeybindsView.buildKeybindsSection(
+            snapshot.keybinds,
+            keybindSearchQuery,
+            t,
+            actionMap
+        )
+
         local modalTitle = t.modalTitle
         if activeRegion ~= nil then
             modalTitle = t.regionModalTitlePrefix .. activeRegion.name .. " (#" .. activeRegion.id .. ")"
             table.insert(bodyChildren, UiKit.Notice(t.regionNotice))
             table.insert(bodyChildren, modsSection)
         else
+            local kbTabBadge = nil
+            if kbConflictCount > 0 then
+                kbTabBadge = tostring(kbConflictCount) .. " !"
+            elseif #snapshot.keybinds > 0 then
+                kbTabBadge = tostring(#snapshot.keybinds)
+            end
             table.insert(bodyChildren, UiKit.Tabs({
                 id = "mods_tabs",
                 activeTab = activeTab,
@@ -468,8 +621,14 @@ exports.create = function(host, uiManager, autoUpdater)
                     UiKit.Tab({
                         id = "mods",
                         label = t.tabMods,
-                        badge = tostring(#snapshot.authoringMods + 1),
+                        badge = pendingDevUi > 0 and (tostring(pendingDevUi) .. " !") or tostring(#snapshot.authoringMods + #snapshot.devUiMods + 1),
                         children = { modsSection },
+                    }),
+                    UiKit.Tab({
+                        id = "keybinds",
+                        label = t.tabKeybinds,
+                        badge = kbTabBadge,
+                        children = { keybindsSection },
                     }),
                 },
             }))
@@ -589,7 +748,8 @@ exports.create = function(host, uiManager, autoUpdater)
             return
         end
         if action == "switch_tab" then
-            local nextTab = (ev.value == "mods" or targetId == "mods") and "mods" or "native"
+            local rawTab = tostring(ev.value or targetId or "native")
+            local nextTab = (rawTab == "mods" or rawTab == "keybinds") and rawTab or "native"
             if nextTab ~= activeTab then
                 activeTab = nextTab
                 syncPatches(true)
@@ -601,8 +761,39 @@ exports.create = function(host, uiManager, autoUpdater)
             syncPatches(true)
             return
         end
+        if action == "filter_keybinds" then
+            keybindSearchQuery = type(ev.value) == "string" and ev.value or ""
+            syncPatches(true)
+            return
+        end
 
         local spec = targetId and actionMap[targetId] or nil
+        if spec and spec.kind == "rebind_key" and hostKeybinds and type(hostKeybinds.rebind) == "function" then
+            local ok, res = pcall(hostKeybinds.rebind, spec.keybindId, ev.value)
+            if ok and type(res) == "table" and res.ok == false then
+                feedbackMsg = tostring(res.error or "Failed rebinding key")
+            elseif not ok then
+                feedbackMsg = tostring(res)
+            else
+                feedbackMsg = nil
+            end
+            fetchSnapshot()
+            syncPatches(true)
+            return
+        end
+        if spec and spec.kind == "reset_keybind" and hostKeybinds and type(hostKeybinds.reset) == "function" then
+            local ok, res = pcall(hostKeybinds.reset, spec.keybindId)
+            if ok and type(res) == "table" and res.ok == false then
+                feedbackMsg = tostring(res.error or "Failed resetting keybind")
+            elseif not ok then
+                feedbackMsg = tostring(res)
+            else
+                feedbackMsg = nil
+            end
+            fetchSnapshot()
+            syncPatches(true)
+            return
+        end
         if not spec or not hostMods then
             return
         end
@@ -692,7 +883,7 @@ exports.create = function(host, uiManager, autoUpdater)
         lastRenderKey = key
 
         local t = stringsForLocale(lastLocale)
-        local pending = countPendingNative()
+        local pending = countPendingNative() + countPendingDevUi()
         local updateCount = autoUpdater and autoUpdater.countUpdates() or 0
         local badgeText = nil
         local triggerTone = nil

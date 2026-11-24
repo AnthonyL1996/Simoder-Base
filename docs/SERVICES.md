@@ -44,6 +44,8 @@ turn; ordinary coroutine creation cannot replace that admission path.
 | `registry.install(id, manager)` / `manager(id)` | Own one bounded dictionary of authored singleton managers. This private object is never injected into other mod VMs. |
 | `runtime-manager.dispatch(method, value, invocation)` | Resolve the declared task method then forward the existing unforgeable native invocation and reserved task. It does not enqueue a second task or replace the originating mod identity. |
 | `runtime-manager.observeSession(task, expectedGeneration, lease)` | Retain and compose only the original Core-issued session observation for the current task and generation. Performs no Lua reconstruction or replay of game observations; fails closed on stale generation, revocation, stop, malformed records or payloads exceeding 1 MiB. Core issuer, MCP transport and game acceptance remain separate gates. |
+| `host.keybinds` (`list`, `register`, `rebind`, `reset`) | Private host capability table exposed to `Simoder-Base`'s `mods-ui` service for reading registered keybind snapshots (including vanilla/mod conflict detection), registering descriptors, persisting user overrides (`keybinds.toon`), and resetting defaults. |
+| `api.game.setSkipIntro(enabled)` | Sandboxed third-party Luau mod facade (`onEnable(api)`) controlling whether `Simoder-Base`'s EAWebKit applicator skips the startup intro movie; automatically revoked when the owning mod is disabled. |
 
 `exports.services` becomes available to the private native host only after the
 whole graph starts. Its service objects are frozen. The export is removed before

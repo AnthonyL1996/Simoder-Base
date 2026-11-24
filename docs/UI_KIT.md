@@ -91,3 +91,8 @@ All utility class names match `[A-Za-z0-9_-]` (validated by `simoder-mods` up to
 - **Spacing (`0..4` -> `0, 4px, 8px, 12px, 16px`)**: `p-0..p-4`, `px-0..px-4`, `py-0..py-4`, `m-0..m-4`, `mt-0..mt-4`, `mb-0..mb-4`, `ml-0..ml-4`, `mr-0..mr-4`
 - **Row gap emulation**: `gap-1` (`4px`), `gap-2` (`8px`), `gap-3` (`12px`), `gap-4` (`16px`)
 - **Sizing, radius & opacity**: `w-full`, `w-half`, `rounded-none`, `rounded-sm`, `rounded-md`, `rounded-full`, `opacity-50`, `opacity-75`, `opacity-100`
+
+## 5. Keybind Capture & Danger Tone
+
+- `UiKit.Keybind({ id, label, value, placeholder, action, tone, className, disabled })` (and TSX `<Keybind ... />`): renders an interactive shortcut capture button (`Esc` cancels, `Backspace` unbinds, otherwise emits canonical chords such as `"Ctrl+Alt+C"`).
+- `UiKit.Tones.Danger` (`"danger"`): highlights conflict panels (`Panel`/`Card`) and warning text (`Text`) in red.

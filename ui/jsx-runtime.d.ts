@@ -13,7 +13,8 @@ export type UiNodeKind =
     | "checkbox"
     | "tabs"
     | "tab"
-    | "progress";
+    | "progress"
+    | "keybind";
 
 export type UiTone =
     | "default"
@@ -132,6 +133,14 @@ export interface InputProps extends CommonProps {
     disabled?: boolean;
 }
 
+export interface KeybindProps extends CommonProps {
+    label?: string;
+    value?: string;
+    placeholder?: string;
+    action?: string;
+    disabled?: boolean;
+}
+
 export interface SelectProps extends CommonProps {
     label?: string;
     value?: string;
@@ -210,6 +219,7 @@ export declare function WarningButton(props: ButtonProps): UiNode;
 export declare function DangerButton(props: ButtonProps): UiNode;
 export declare function Toggle(props: ToggleProps): UiNode;
 export declare function Input(props: InputProps): UiNode;
+export declare function Keybind(props: KeybindProps): UiNode;
 export declare function Select(props: SelectProps): UiNode;
 export declare function Slider(props: SliderProps): UiNode;
 export declare function Checkbox(props: CheckboxProps): UiNode;
@@ -243,5 +253,6 @@ export namespace JSX {
         tabs: TabsProps;
         tab: TabProps;
         progress: ProgressBarProps;
+        keybind: KeybindProps;
     }
 }

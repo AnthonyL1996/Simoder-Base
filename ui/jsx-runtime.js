@@ -277,6 +277,21 @@ export function Input(props) {
     });
 }
 
+export function Keybind(props) {
+    const p = props || {};
+    return compactNode({
+        kind: "keybind",
+        id: p.id,
+        label: p.label,
+        value: p.value,
+        placeholder: p.placeholder,
+        action: p.action,
+        tone: p.tone,
+        className: joinClassNames(p.className),
+        disabled: p.disabled === true ? true : undefined,
+    });
+}
+
 export function Select(props) {
     const p = props || {};
     return compactNode({

@@ -31,6 +31,7 @@ local VALID_KINDS = {
     tabs = true,
     tab = true,
     progress = true,
+    keybind = true,
 }
 
 local FORBIDDEN_KEYS = {
