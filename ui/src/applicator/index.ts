@@ -1,0 +1,503 @@
+/// <reference path="./css.d.ts" />
+/**
+ * Modular strict-ES5 entry point for the EAWebKit DOM patch applicator.
+ */
+
+import stylesCss from "./styles.css";
+import { installTelemetryHooks } from "./bridge-telemetry";
+import { observeCurrentViews } from "./phase-observer";
+import { attachModalSentinel, getUiManager, installCameraInputGuard } from "./scrui-adapter";
+import { applyModifyProps, resolvePatchTarget } from "./anchors/control-target";
+import { positionLauncherSlot } from "./anchors/launcher";
+import { positionAfterText } from "./anchors/native-anchor";
+import { nativeTabMinWidth } from "./reconciler/native-tab-sizing";
+import { positionMainMenuSlot, removeVanillaHubButton } from "./anchors/main-menu-hub";
+import { clearRegionTileButtons, positionRegionSlot } from "./anchors/region-view";
+import { findInGameEscapeMenu, mountVanillaEscButton, removeVanillaEscButton } from "./anchors/escape-menu";
+import { renderDeclarativeNode } from "./reconciler/widgets";
+
+function ensureStyles(doc: Document): void {
+    const existing = doc.getElementById("simoder-ui-styles");
+    if (existing) {
+        if (existing.textContent !== stylesCss) {
+            existing.textContent = stylesCss;
+        }
+        return;
+    }
+    const style = doc.createElement("style");
+    style.id = "simoder-ui-styles";
+    style.textContent = stylesCss;
+    (doc.head || doc.body).appendChild(style);
+}
+
+function ensureGameStylesFallback(doc: Document, gameCss: string): boolean {
+    if (!gameCss) {
+        return false;
+    }
+    const existing = doc.getElementById("simoder-game-css-fallback");
+    if (existing) {
+        if (existing.textContent !== gameCss) {
+            existing.textContent = gameCss;
+            return true;
+        }
+        return false;
+    }
+    const style = doc.createElement("style");
+    style.id = "simoder-game-css-fallback";
+    style.textContent = gameCss;
+    (doc.head || doc.body).appendChild(style);
+    return true;
+}
+
+function hasNativeGameStyles(doc: Document): boolean {
+    if (typeof window !== "undefined" && (window as any).__simoderMockPhase === "app.window") {
+        return true;
+    }
+    if (doc.getElementById("simoder-game-css-fallback")) {
+        return true;
+    }
+    const sheets = (doc as any).styleSheets;
+    if (sheets && sheets.length) {
+        for (let i = 0; i < sheets.length; i += 1) {
+            try {
+                const rules = sheets[i].cssRules || sheets[i].rules;
+                if (!rules) { continue; }
+                for (let j = 0; j < Math.min(rules.length, 16); j += 1) {
+                    const sel = rules[j] && rules[j].selectorText;
+                    if (sel === ".windowStyles" || sel === ".Panel_Background") {
+                        return true;
+                    }
+                }
+            } catch (_e) {}
+        }
+    }
+    return false;
+}
+
+function pushEvent(host: any, patchId: string, action: string, targetId?: string | null, value?: string | null): void {
+    if (!action || host.events.length >= 64) {
+        return;
+    }
+    host.events.push({
+        patchId: String(patchId),
+        action: String(action),
+        targetId: targetId ? String(targetId) : null,
+        value: value !== undefined && value !== null ? String(value) : null,
+    });
+}
+
+function applySkipIntroIfRequested(host: any, packet: any): void {
+    const w = window as any;
+    const sim = w.simcity || null;
+    if (packet.skipIntro !== true || !sim) {
+        return;
+    }
+    if (sim.cLauncher3D) {
+        sim.cLauncher3D.mSkipIntroMovie = true;
+    }
+    if (sim.gSessionManager && typeof sim.gSessionManager.SetSkipMovie === "function") {
+        sim.gSessionManager.SetSkipMovie(true);
+    }
+    if (!host.skipIntroPatched && sim.cCurtainUIHandler && sim.cCurtainUIHandler.prototype) {
+        host.skipIntroPatched = true;
+        const curtainProto = sim.cCurtainUIHandler.prototype;
+        curtainProto.Show = function () {
+            if (sim.cLauncher3D) { sim.cLauncher3D.mSkipIntroMovie = true; }
+            if (sim.gSessionManager && typeof sim.gSessionManager.SetSkipMovie === "function") {
+                sim.gSessionManager.SetSkipMovie(true);
+            }
+            if (typeof this.OnIntroMovieStop === "function") {
+                this.OnIntroMovieStop();
+            }
+        };
+        curtainProto.PlayIntroMovie = function () {
+            this.mMoviePlaying = false;
+            if (typeof this.DestroyListeners === "function") { this.DestroyListeners(); }
+            if (typeof this.OnIntroMovieStop === "function") { this.OnIntroMovieStop(); }
+        };
+    }
+    if (sim.gCurtainUIHandler && sim.gCurtainUIHandler.mMoviePlaying && typeof sim.gCurtainUIHandler.StopIntroMovie === "function") {
+        sim.gCurtainUIHandler.StopIntroMovie();
+    }
+}
+
+function slotClassFor(viewName: string, slotName: string): string {
+    if (slotName === "window.root") { return "simoder-app-window-slot"; }
+    if (slotName === "modal.overlay") { return "simoder-modal-slot"; }
+    if (slotName === "region.actions") { return "simoder-slot-region"; }
+    if (slotName === "hud.top") { return "simoder-slot-hud-top"; }
+    if (slotName === "hud.dock") { return "simoder-slot-hud-dock"; }
+    if (slotName === "hud.windows") { return "simoder-slot-hud-windows"; }
+    if (viewName === "launcher.menu") { return "simoder-slot-launcher"; }
+    if (viewName === "main.menu") { return "simoder-slot-hub"; }
+    return "simoder-slot-ingame";
+}
+
+function positionSlotContainer(host: any, doc: Document, container: HTMLElement, viewName: string, slotName: string): void {
+    if (!container || !container.style) {
+        return;
+    }
+    if (slotName === "region.actions") {
+        positionRegionSlot(host, doc, container);
+        return;
+    }
+    if (slotName !== "menu.actions") {
+        return;
+    }
+    if (viewName === "launcher.menu") {
+        let anchored = false;
+        const manager = getUiManager();
+        for (let i = 0; i < container.children.length; i += 1) {
+            const wrapper: any = container.children[i];
+            const spec = wrapper.__nativeAnchor;
+            const target = spec && manager && manager.FindControlByID(spec.target);
+            const panel = target && target.mParentControl && target.mParentControl.mRootElement;
+            const text = target && target.mTextElement;
+            if (!panel || !text || !text.getBoundingClientRect || !panel.getBoundingClientRect) { continue; }
+            if (container.parentNode !== panel) { panel.appendChild(container); }
+            const bounds = panel.getBoundingClientRect();
+            const label = text.getBoundingClientRect();
+            const textWidth = typeof target.GetTextWidth === "function" ? target.GetTextWidth() : label.width;
+            const itemWidth = wrapper.offsetWidth;
+            const itemHeight = wrapper.offsetHeight;
+            const pos = positionAfterText(bounds.width, bounds.height, label.left - bounds.left,
+                label.top - bounds.top, textWidth, label.height, itemWidth, itemHeight, spec.gap);
+            container.style.position = "absolute";
+            container.style.left = pos.x + "px";
+            container.style.top = pos.y + "px";
+            container.style.bottom = "auto";
+            container.style.right = "auto";
+            container.style.zIndex = "5";
+            anchored = true;
+            break;
+        }
+        if (!anchored) { positionLauncherSlot(doc, container); }
+        // @summary Keep the game's hit-test coordinates aligned with the slot.
+        for (let i = 0; i < container.children.length; i += 1) {
+            const wrapper: any = container.children[i];
+            const control = wrapper.__nativeControl;
+            const root = control && control.mParentControl && control.mParentControl.mRootElement;
+            if (root && root.getBoundingClientRect && wrapper.getBoundingClientRect) {
+                container.style.pointerEvents = "none";
+                const a = wrapper.getBoundingClientRect();
+                const b = root.getBoundingClientRect();
+                control.SetPosition(Math.round(a.left - b.left), Math.round(a.top - b.top), control.mWidth, control.mHeight);
+            }
+        }
+    } else if (viewName === "main.menu") {
+        positionMainMenuSlot(host, doc, container);
+    } else if (viewName === "ingame.options") {
+        const esc = findInGameEscapeMenu();
+        if (!esc) {
+            container.style.display = "none";
+            removeVanillaEscButton(doc);
+            return;
+        }
+        mountVanillaEscButton(doc, container, esc);
+    }
+}
+
+/** @summary Synchronize native modal control hit testing with its current DOM position. */
+function syncNativeModalControls(host: any): void {
+    const controls = host.nativeLayoutControls || [];
+    for (let i = 0; i < controls.length; i += 1) {
+        const control = controls[i];
+        const wrap = control && control.__simoderModalWrapper;
+        const parent = control && control.mParentControl && control.mParentControl.mRootElement;
+        if (!wrap || !wrap.parentNode || !parent || !wrap.getBoundingClientRect || !parent.getBoundingClientRect) { continue; }
+        const a = wrap.getBoundingClientRect();
+        const b = parent.getBoundingClientRect();
+        if (control.__simoderTabLabel && wrap.parentNode && control.__simoderTabMeasureWidth !== (wrap.parentNode as HTMLElement).clientWidth) {
+            const label = control.mChildren && control.mChildren[0] && control.mChildren[0].mTextElement;
+            const canvas = wrap.ownerDocument.createElement("canvas");
+            const context = canvas.getContext && canvas.getContext("2d");
+            if (label && context && window.getComputedStyle) {
+                const style = window.getComputedStyle(label, null);
+                context.font = [style.fontStyle || "normal", style.fontWeight || "normal", style.fontSize || "12px", style.fontFamily || "sans-serif"].join(" ");
+                const measuredText = style.textTransform === "uppercase" ? control.__simoderTabLabel.toUpperCase()
+                    : style.textTransform === "lowercase" ? control.__simoderTabLabel.toLowerCase() : control.__simoderTabLabel;
+                const available = (wrap.parentNode as HTMLElement).clientWidth;
+                const measuredWidth = context.measureText(measuredText).width;
+                const needed = nativeTabMinWidth(measuredWidth, available);
+                if (available > 0) { wrap.style.minWidth = needed + "px"; }
+                const textControl = control.mChildren && control.mChildren[0];
+                if (textControl && typeof textControl.SetTextOverflowEllipsis === "function") {
+                    textControl.SetTextOverflowEllipsis(available > 0 && measuredWidth + 20 > available);
+                }
+                if (available > 0 && measuredWidth + 20 > available) { control.mRootElement.setAttribute("title", control.__simoderTabLabel); }
+                else { control.mRootElement.removeAttribute("title"); }
+                control.__simoderTabMeasureWidth = available;
+            }
+        }
+        control.SetPosition(Math.round(a.left - b.left), Math.round(a.top - b.top), control.__simoderFillWidth ? Math.round(a.width) : control.mWidth, control.mHeight);
+        control.mRootElement.style.left = "0px";
+        control.mRootElement.style.top = "0px";
+    }
+}
+
+function ensureSlotContainer(host: any, doc: Document, viewName: string, slotName: string): HTMLElement {
+    const slotDomId = "simoder-slot-" + viewName.replace(/[^a-zA-Z0-9_-]/g, "_") + "-" + slotName.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const existing = doc.getElementById(slotDomId);
+    if (existing) {
+        positionSlotContainer(host, doc, existing, viewName, slotName);
+        return existing;
+    }
+    const container = doc.createElement("div");
+    container.id = slotDomId;
+    container.setAttribute("data-simoder-slot", slotName);
+    container.setAttribute("data-simoder-view", viewName);
+    container.className = slotClassFor(viewName, slotName);
+    if (slotName === "modal.overlay") {
+        attachModalSentinel(container);
+        const stopModalMouseProp = function (e: any): void {
+            if (e && e.stopPropagation) { e.stopPropagation(); }
+            if (e) { e.cancelBubble = true; }
+        };
+        (container as any).onmousedown = stopModalMouseProp;
+        (container as any).onmouseup = stopModalMouseProp;
+        (container as any).onmousemove = stopModalMouseProp;
+        (container as any).oncontextmenu = stopModalMouseProp;
+        (container as any).onmousewheel = stopModalMouseProp;
+        container.onclick = function (e: any) {
+            const tgt = e ? (e.target || e.srcElement) : null;
+            if (tgt === container && host.activeModalClose) {
+                pushEvent(host, host.activeModalClose.patchId, host.activeModalClose.action, "modal_backdrop_close", null);
+            }
+        };
+    }
+    doc.body.appendChild(container);
+    positionSlotContainer(host, doc, container, viewName, slotName);
+    return container;
+}
+
+function fitModalScrollPanels(host: any, doc: Document): void {
+    if (!doc.querySelectorAll) { return; }
+    const bodies = doc.querySelectorAll(".simoder-modal-body");
+    for (let bi = 0; bi < bodies.length; bi += 1) {
+        const bodyEl = bodies[bi] as HTMLElement;
+        if (!bodyEl || typeof bodyEl.getBoundingClientRect !== "function" || !bodyEl.querySelectorAll) { continue; }
+        const bodyRect = bodyEl.getBoundingClientRect();
+        if (!bodyRect || bodyRect.height <= 0) { continue; }
+        const scrolls = bodyEl.querySelectorAll(".simoder-panel-scroll");
+        for (let si = 0; si < scrolls.length; si += 1) {
+            const scrollEl = scrolls[si] as HTMLElement;
+            if (!scrollEl || typeof scrollEl.getBoundingClientRect !== "function") { continue; }
+            const sr = scrollEl.getBoundingClientRect();
+            if (!sr || sr.width <= 0) { continue; }
+            let avail = Math.floor(bodyRect.bottom - sr.top - 12);
+            if (avail < 80) { avail = 80; }
+            scrollEl.style.maxHeight = avail + "px";
+        }
+    }
+    host.lastModalFitH = window.innerHeight || 0;
+}
+
+export default function applyPatch(rawPacket: string): string {
+    try {
+        const packet = JSON.parse(rawPacket);
+        if (!window || !window.document) {
+            return JSON.stringify({ ok: false, error: "DOM document unavailable" });
+        }
+        const doc = window.document;
+        const w = window as any;
+        if (!w.__simoderUiHost) {
+            w.__simoderUiHost = {
+                revision: -1,
+                reloadGen: -1,
+                lastPhase: "",
+                events: [],
+                consoleLogs: [],
+                activeModalClose: null,
+                activeRegionContext: null,
+                escBound: false,
+                simoderProbing: false,
+            };
+        }
+        const host = w.__simoderUiHost;
+        host.consoleLogs = host.consoleLogs || [];
+        installTelemetryHooks(host);
+        installCameraInputGuard();
+
+        const obs = observeCurrentViews(host);
+        if (packet.op === "observe") {
+            return JSON.stringify({
+                ok: true,
+                observation: obs,
+                events: [],
+                consoleLogs: [],
+                activeRegionId: (host.activeRegionContext && host.activeRegionContext.regionId) ? String(host.activeRegionContext.regionId) : null,
+                needsGameCss: !hasNativeGameStyles(doc),
+            });
+        }
+        if (!doc.body) {
+            return JSON.stringify({ ok: false, error: "document.body unavailable" });
+        }
+
+        let gameLayoutsChanged = false;
+        if (packet.gameLayouts && typeof packet.gameLayouts === "object") {
+            const layoutFingerprint = JSON.stringify(packet.gameLayouts);
+            gameLayoutsChanged = host.gameLayoutFingerprint !== layoutFingerprint;
+            host.gameLayoutFingerprint = layoutFingerprint;
+            host.gameLayouts = packet.gameLayouts;
+        }
+        let gameCssChanged = false;
+        if (typeof packet.gameCss === "string" && packet.gameCss.length > 0) {
+            gameCssChanged = ensureGameStylesFallback(doc, packet.gameCss);
+        }
+
+        applySkipIntroIfRequested(host, packet);
+
+        if (!host.escBound && doc.addEventListener) {
+            host.escBound = true;
+            doc.addEventListener("keydown", function (e: any) {
+                if (host.keybindCaptureActive) { return; }
+                const code = e ? (e.keyCode || e.which) : 0;
+                if (code === 27 && host.activeModalClose) {
+                    pushEvent(host, host.activeModalClose.patchId, host.activeModalClose.action, "modal_escape_close", null);
+                }
+            }, false);
+        }
+
+        const patches: any[] = packet.patches || [];
+        const active: any[] = [];
+        for (let i = 0; i < patches.length; i += 1) {
+            if (patches[i].view === obs.phase || patches[i].view === "*" || obs.activeViews.indexOf(patches[i].view) !== -1) {
+                active.push(patches[i]);
+            }
+        }
+
+        const reqReloadGen = typeof packet.reloadGen === "number" ? packet.reloadGen : 0;
+        let needsReconcile = gameCssChanged || gameLayoutsChanged || host.revision !== packet.revision || host.lastPhase !== obs.phase || host.reloadGen !== reqReloadGen;
+        if (!needsReconcile && active.length > 0 && !doc.getElementById("simoder-patch-" + active[0].patchId)) {
+            needsReconcile = true;
+        }
+
+        if (obs.phase !== "main.menu") {
+            removeVanillaHubButton(doc);
+            clearRegionTileButtons(doc);
+            host.activeRegionContext = null;
+        }
+        if (obs.phase !== "ingame.options") {
+            removeVanillaEscButton(doc);
+        }
+
+        if (needsReconcile) {
+            ensureStyles(doc);
+            let focusRestore: { target: string; value: string; start: number; end: number } | null = null;
+            const activeEl = doc.activeElement as HTMLInputElement | null;
+            if (activeEl && activeEl.tagName === "INPUT" && (!activeEl.type || String(activeEl.type).toLowerCase() === "text")) {
+                let curTarget: any = activeEl;
+                while (curTarget && curTarget.getAttribute && !curTarget.getAttribute("data-simoder-target")) {
+                    curTarget = curTarget.parentNode;
+                }
+                if (curTarget && curTarget.getAttribute && curTarget.getAttribute("data-simoder-target")) {
+                    focusRestore = {
+                        target: String(curTarget.getAttribute("data-simoder-target")),
+                        value: String(activeEl.value),
+                        start: activeEl.selectionStart || 0,
+                        end: activeEl.selectionEnd || 0,
+                    };
+                }
+            }
+            // @summary Save the native input focus before scrui destruction blurs it.
+            if (host.nativeLayoutControls) {
+                for (let i = 0; i < host.nativeLayoutControls.length; i += 1) {
+                    const control = host.nativeLayoutControls[i];
+                    if (control && typeof control.DestroyControl === "function") { control.DestroyControl(); }
+                }
+                host.nativeLayoutControls = [];
+            }
+            host.activeModalClose = null;
+            const oldSlots = doc.querySelectorAll ? doc.querySelectorAll("[data-simoder-slot]") : [];
+            for (let i = 0; i < oldSlots.length; i += 1) {
+                if (oldSlots[i].parentNode) {
+                    oldSlots[i].parentNode!.removeChild(oldSlots[i]);
+                }
+            }
+            const uiMgr = getUiManager();
+            if (uiMgr && uiMgr.mControlUnderMouse && uiMgr.mControlUnderMouse.__simoderModalSentinel && typeof uiMgr.SetControlUnderMouse === "function") {
+                uiMgr.SetControlUnderMouse(null);
+            }
+            for (let i = 0; i < active.length; i += 1) {
+                const p = active[i];
+                if (p.op === "modify_props") {
+                    applyModifyProps(resolvePatchTarget(doc, p.target), p.node);
+                    continue;
+                }
+                if (p.slot === "modal.overlay" && p.node && p.node.action) {
+                    host.activeModalClose = { patchId: p.patchId, action: p.node.action };
+                }
+                const slotName = p.slot || "menu.actions";
+                const container = ensureSlotContainer(host, doc, obs.phase, slotName);
+                const wrapper = renderDeclarativeNode(host, doc, p.patchId, p.node);
+                wrapper.id = "simoder-patch-" + p.patchId;
+                wrapper.setAttribute("data-simoder-patch", p.patchId);
+                if (p.op === "prepend" && container.firstChild) {
+                    container.insertBefore(wrapper, container.firstChild);
+                } else if (p.op === "insert_before" && p.target && container.querySelector) {
+                    const beforeRef = container.querySelector("[data-simoder-target='" + String(p.target) + "']");
+                    if (beforeRef && beforeRef.parentNode === container) {
+                        container.insertBefore(wrapper, beforeRef);
+                    } else {
+                        container.appendChild(wrapper);
+                    }
+                } else if (p.op === "insert_after" && p.target && container.querySelector) {
+                    const afterRef = container.querySelector("[data-simoder-target='" + String(p.target) + "']");
+                    if (afterRef && afterRef.parentNode === container) {
+                        container.insertBefore(wrapper, afterRef.nextSibling);
+                    } else {
+                        container.appendChild(wrapper);
+                    }
+                } else {
+                    container.appendChild(wrapper);
+                }
+                positionSlotContainer(host, doc, container, obs.phase, slotName);
+            }
+            fitModalScrollPanels(host, doc);
+            host.revision = packet.revision;
+            host.reloadGen = reqReloadGen;
+            host.lastPhase = obs.phase;
+            if (focusRestore && doc.querySelector) {
+                const restoredWrap = doc.querySelector("[data-simoder-target='" + focusRestore.target.replace(/'/g, "") + "']");
+                const restoredInp = restoredWrap && restoredWrap.querySelector ? (restoredWrap.querySelector("input") as HTMLInputElement | null) : null;
+                if (restoredInp && typeof restoredInp.focus === "function") {
+                    try {
+                        if (restoredInp.value !== focusRestore.value) {
+                            restoredInp.value = focusRestore.value;
+                        }
+                        restoredInp.focus();
+                        if (typeof restoredInp.setSelectionRange === "function") {
+                            const valLen = restoredInp.value ? restoredInp.value.length : 0;
+                            restoredInp.setSelectionRange(Math.min(focusRestore.start, valLen), Math.min(focusRestore.end, valLen));
+                        }
+                    } catch (_e) {}
+                }
+            }
+        } else {
+            const safePhase = obs.phase.replace(/[^a-zA-Z0-9_-]/g, "_");
+            const actionsSlot = doc.getElementById("simoder-slot-" + safePhase + "-menu_actions");
+            if (actionsSlot) {
+                positionSlotContainer(host, doc, actionsSlot, obs.phase, "menu.actions");
+            }
+            const regionSlot = doc.getElementById("simoder-slot-" + safePhase + "-region_actions");
+            if (regionSlot) {
+                positionSlotContainer(host, doc, regionSlot, obs.phase, "region.actions");
+            }
+            if (host.activeModalClose && (window.innerHeight || 0) !== host.lastModalFitH) {
+                fitModalScrollPanels(host, doc);
+            }
+        }
+
+        syncNativeModalControls(host);
+        return JSON.stringify({
+            ok: true,
+            observation: obs,
+            events: host.events.splice(0, host.events.length),
+            consoleLogs: host.consoleLogs.splice(0, host.consoleLogs.length),
+            activeRegionId: (host.activeRegionContext && host.activeRegionContext.regionId) ? String(host.activeRegionContext.regionId) : null,
+            needsGameCss: !hasNativeGameStyles(doc),
+        });
+    } catch (err: any) {
+        return JSON.stringify({ ok: false, error: String((err && err.message) || err) });
+    }
+}

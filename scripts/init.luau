@@ -7,6 +7,11 @@ local Registry = require("./services/registry")
 local RuntimeManager = require("./services/runtime-manager")
 local UiManager = require("./services/ui-manager")
 local AutoUpdater = require("./services/auto-updater")
+local I18n = require("./services/i18n")
+local ModInterfaces = require("./services/mod-interfaces")
+local DevTools = require("./services/dev-tools")
+local WindowManager = require("./services/window-manager")
+local KeybindDispatcher = require("./services/keybind-dispatcher")
 local ModsUi = require("./services/mods-ui")
 local controller = nil
 local exports = {}
@@ -40,9 +45,36 @@ exports.onEnable = function()
             start = function()
                 return AutoUpdater.create(host)
             end },
-        { id = "mods-ui", dependencies = { "ui-manager", "auto-updater" }, critical = false,
+        { id = "i18n", dependencies = {}, critical = false,
+            start = function()
+                return I18n.create(host)
+            end },
+        { id = "mod-interfaces", dependencies = {}, critical = false,
+            start = function()
+                return ModInterfaces.create()
+            end, stop = stop },
+        { id = "dev-tools", dependencies = {}, critical = false,
+            start = function()
+                return DevTools.create()
+            end, stop = stop },
+        { id = "window-manager", dependencies = {}, critical = false,
+            start = function()
+                return WindowManager.create(host)
+            end, stop = stop },
+        { id = "keybind-dispatcher", dependencies = {}, critical = false,
+            start = function()
+                return KeybindDispatcher.create()
+            end, stop = stop },
+        { id = "mods-ui", dependencies = { "ui-manager", "auto-updater", "i18n", "dev-tools", "window-manager" }, critical = false,
             start = function(dependencies)
-                return ModsUi.create(host, dependencies["ui-manager"], dependencies["auto-updater"])
+                return ModsUi.create(
+                    host,
+                    dependencies["ui-manager"],
+                    dependencies["auto-updater"],
+                    dependencies["dev-tools"],
+                    dependencies["window-manager"],
+                    dependencies["i18n"]
+                )
             end, stop = stop },
     }, { "values", "tasks", "lifecycle", "registry", "runtime-manager" })
     exports.services = table.freeze({
@@ -51,6 +83,11 @@ exports.onEnable = function()
         ["runtime-manager"] = controller.get("runtime-manager"),
         ["ui-manager"] = controller.get("ui-manager"),
         ["auto-updater"] = controller.get("auto-updater"),
+        i18n = controller.get("i18n"),
+        ["mod-interfaces"] = controller.get("mod-interfaces"),
+        ["dev-tools"] = controller.get("dev-tools"),
+        ["window-manager"] = controller.get("window-manager"),
+        ["keybind-dispatcher"] = controller.get("keybind-dispatcher"),
         ["mods-ui"] = controller.get("mods-ui"),
     })
 end

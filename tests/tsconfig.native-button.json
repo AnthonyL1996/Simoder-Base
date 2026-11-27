@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "ignoreDeprecations": "6.0",
+    "noEmit": true,
+    "skipLibCheck": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "jsxImportSource": "simoder-base/ui",
+    "baseUrl": "..",
+    "paths": { "simoder-base/ui/jsx-runtime": ["ui/jsx-runtime.d.ts"] }
+  },
+  "files": ["native-button-example.tsx"]
+}

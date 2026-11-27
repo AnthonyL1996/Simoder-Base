@@ -20,6 +20,35 @@ local panel = UiKit.Panel({
 
 ## 2. TSX / JSX Usage (`ui/jsx-runtime.js` + `ui/jsx-runtime.d.ts`)
 
+An original game button can be reused with per-instance sizing and a native-control anchor:
+
+```tsx
+import { Button, GameUi } from "simoder-base/ui/jsx-runtime";
+
+<Button
+  source={GameUi.MainMenu.PlayButton}
+  label="Mods"
+  action="open_mods"
+  appearance={{ height: 20, sizing: "uniform" }}
+  anchor={{ target: GameUi.Launcher.ViewUpdates, placement: "after", gap: 8, align: "center" }}
+/>
+```
+
+The anchor uses the game's control identity and measures the current localized text. The sizing override applies only to this control through `scrui`, retaining the source layout and its game-owned resources. `height` is an integer from 1 through 128 logical pixels; `uniform` preserves the original button proportions. A minimum visible text size of 10 logical pixels keeps the original text style readable on very small buttons. The current anchor contract supports `after` and `center`, with a gap of 0 through 256 logical pixels. If the button does not fit to the right, it moves to a neighboring row. Missing native sources are reported rather than replaced with an imitation.
+
+For tabs, `source` instantiates the original horizontal tab control for each entry:
+
+```tsx
+import { GameUi, Tab, Tabs } from "simoder-base/ui/jsx-runtime";
+
+<Tabs source={GameUi.Common.HorizontalTab} activeTab="mods" action="switch_tab">
+  <Tab id="mods" label="Mods" badge="5" />
+  <Tab id="keybinds" label="Keybindings" />
+</Tabs>
+```
+
+The corresponding Luau form is `UiKit.Tabs({ source = UiKit.GameUi.Common.HorizontalTab, ... })`. Labels and optional counters use the game's text control; widths account for the rendered label, and long translations can wrap the tab row. The original tab is isolated from the game's radio groups so selecting a mod tab cannot change a game tab.
+
 Configure `tsconfig.json` in your mod workspace:
 
 ```json
@@ -96,3 +125,39 @@ All utility class names match `[A-Za-z0-9_-]` (validated by `simoder-mods` up to
 
 - `UiKit.Keybind({ id, label, value, placeholder, action, tone, className, disabled })` (and TSX `<Keybind ... />`): renders an interactive shortcut capture button (`Esc` cancels, `Backspace` unbinds, otherwise emits canonical chords such as `"Ctrl+Alt+C"`).
 - `UiKit.Tones.Danger` (`"danger"`): highlights conflict panels (`Panel`/`Card`) and warning text (`Text`) in red.
+
+## 6. Reusable Native `CloseButton`, `IconButton` & `WindowControls` (`cx` / `cva`)
+
+Both `<Modal onClose={...}>` / `UiKit.Modal({ closeAction = ... })` and `<Window onClose={...} minimizable>` render native-styled `22x22` header controls backed at runtime by SimCity's in-memory `scrui` 4-state image list (`Normal`, `Highlight`, `Selected`, `Disabled`) and hover/click sounds (`scrui.Play2DSound`) without bundling game assets or styles.
+
+Any mod can also compose arbitrary round or square icon buttons (`close`, `minimize`, `play`, `settings`, `refresh`, `check`, `warning`, or custom glyphs/URIs), `WindowControls`, `ProgressBar` tones, `Carousel` / `PaginationDots`, and `cx`/`cva` variant helpers:
+
+- **TSX / JSX**:
+  ```tsx
+  import { CloseButton, IconButton, MinimizeButton, WindowControls, Carousel, cx, cva } from "simoder-base/ui/jsx-runtime";
+
+  <Panel>
+    <WindowControls minimizable onMinimize={...} onClose={...} />
+    <IconButton icon="settings" shape="round" size="md" onClick={() => openSettings()} tooltip="Settings" />
+  </Panel>
+  ```
+- **Luau (`scripts/lib/ui-kit.luau` / `api.ui.kit`)**:
+  ```luau
+  UiKit.IconButton({ id = "settings_btn", icon = UiKit.Icons.Settings, shape = "round", action = "open_settings" })
+  UiKit.MinimizeButton({ id = "min_btn", action = "minimize_panel" })
+  UiKit.WindowControls({ minimizable = true, minimizeAction = "min", closeAction = "close" })
+  ```
+
+## 7. Reactive `mountView`, Closures & Game HUD Views (`Window`, `HudDock`, `ToolbarButton`, `Tooltip`, `Icon`)
+
+TSX/JS mods can bind direct closures (`onClick`, `onChange`, `onCapture`, `onClose`, `onTabChange`) and reactive `ctx.state(...)` cells via `mountView(base.ui, descriptor, renderFn)` without manual `actionMap` tables. New `ingame.hud` primitives (`Window`, `HudDock`, `ToolbarButton`, `Tooltip`, `Icon`, `CloseButton`) and `Views` / `Slots` constants are exported from `simoder-base/ui/jsx-runtime`.
+
+## 8. Localization (`locs/*.toon`)
+
+Store per-locale `.toon` dictionaries under `locs/<tag>.toon` (for example `locs/en.toon`, `locs/pl.toon`) and resolve keys via `i18n.t(key, params?)` using the BCP-47 fallback chain (`game_locale -> primary_language -> author_fallbacks -> mod_default -> key`).
+
+## 9. Unified Vanilla Pill Buttons, Native `TabVariants` & Interactive `Storybook`
+
+- **Unified Vanilla Pill Buttons**: All `UiKit.Button` / `PrimaryButton` / `WarningButton` / `DangerButton` / `Info` controls (including the Launcher `MODS` trigger and Modal actions) share the same Vanilla SimCity pill button architecture backed by live `Button_Standard_*` 4-state images, translucent tone glazes (`primary`, `warning`, `danger`, `info`), hover GROW scale tweens, native `scrui.Play2DSound` feedback, and native cursor preservation.
+- **Tabs**: Set `source = UiKit.GameUi.Common.HorizontalTab` or `source={GameUi.Common.HorizontalTab}` to instantiate the game's original `scrui` tabs. Without `source`, the existing palette, rounded, segmented and underline variants use the HTML renderer and game CSS classes.
+- **Built-in Interactive `Storybook`**: Open the **Storybook** tab inside the Mods dialog to preview and interact with live examples of every supported `UiKit` component.

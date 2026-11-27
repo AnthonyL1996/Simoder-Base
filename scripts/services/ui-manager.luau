@@ -13,6 +13,7 @@ local VALID_OPS = {
     insert_before = true,
     insert_after = true,
     replace_slot = true,
+    modify_props = true,
 }
 
 local VALID_KINDS = {
@@ -32,6 +33,14 @@ local VALID_KINDS = {
     tab = true,
     progress = true,
     keybind = true,
+    window = true,
+    hud_dock = true,
+    toolbar_button = true,
+    icon = true,
+    icon_button = true,
+    split_view = true,
+    preview_stage = true,
+    game_layout = true,
 }
 
 local FORBIDDEN_KEYS = {
@@ -45,9 +54,10 @@ local FORBIDDEN_KEYS = {
     style = true,
 }
 
-local MAX_NODE_DEPTH = 12
-local MAX_NODES_PER_PATCH = 256
+local MAX_NODE_DEPTH = 16
+local MAX_NODES_PER_PATCH = 1024
 local MAX_TEXT_LEN = 4096
+local MAX_CLASS_NAME_LEN = 256
 local MAX_SELECT_OPTIONS = 128
 
 local function sanitizeOptionalInt(value, fieldName)
@@ -56,6 +66,26 @@ local function sanitizeOptionalInt(value, fieldName)
     end
     if type(value) ~= "number" or math.floor(value) ~= value then
         error("UI_INVALID_INT_" .. string.upper(fieldName), 0)
+    end
+    return value
+end
+
+local function sanitizeOptionalBool(value, fieldName)
+    if value == nil then
+        return nil
+    end
+    if type(value) ~= "boolean" then
+        error("UI_INVALID_BOOL_" .. string.upper(fieldName), 0)
+    end
+    return value
+end
+
+local function sanitizeOptionalClassName(value)
+    if value == nil then
+        return nil
+    end
+    if type(value) ~= "string" or #value > MAX_CLASS_NAME_LEN or string.find(value, "[^%w _%-]") ~= nil then
+        error("UI_INVALID_CLASS_NAME", 0)
     end
     return value
 end
@@ -106,13 +136,38 @@ local function sanitizeNode(node, depth, counter)
         tone = sanitizeOptionalText(node.tone, "tone"),
         value = sanitizeOptionalText(node.value, "value"),
         placeholder = sanitizeOptionalText(node.placeholder, "placeholder"),
+        source = sanitizeOptionalText(node.source, "source"),
         min = sanitizeOptionalInt(node.min, "min"),
         max = sanitizeOptionalInt(node.max, "max"),
         step = sanitizeOptionalInt(node.step, "step"),
+        className = sanitizeOptionalClassName(node.className),
+        tooltip = sanitizeOptionalText(node.tooltip, "tooltip"),
+        icon = sanitizeOptionalText(node.icon, "icon"),
+        variant = sanitizeOptionalText(node.variant, "variant"),
+        shape = sanitizeOptionalText(node.shape, "shape"),
+        size = sanitizeOptionalText(node.size, "size"),
+        placement = sanitizeOptionalText(node.placement, "placement"),
+        closable = sanitizeOptionalBool(node.closable, "closable"),
+        minimizable = sanitizeOptionalBool(node.minimizable, "minimizable"),
+        defaultX = sanitizeOptionalInt(node.defaultX, "default_x"),
+        defaultY = sanitizeOptionalInt(node.defaultY, "default_y"),
+        width = sanitizeOptionalInt(node.width, "width"),
+        height = sanitizeOptionalInt(node.height, "height"),
+        visible = sanitizeOptionalBool(node.visible, "visible"),
         disabled = node.disabled == true,
         options = {},
         children = {},
     }
+    if node.anchor ~= nil then
+        local anchor = node.anchor
+        if type(anchor) ~= "table" or type(anchor.target) ~= "number" or anchor.target <= 0
+            or anchor.target ~= math.floor(anchor.target) or anchor.placement ~= "after"
+            or anchor.align ~= "center" or type(anchor.gap) ~= "number"
+            or anchor.gap < 0 or anchor.gap > 256 or anchor.gap ~= math.floor(anchor.gap) then
+            error("UI_INVALID_ANCHOR", 0)
+        end
+        clean.anchor = { target = anchor.target, placement = anchor.placement, gap = anchor.gap, align = anchor.align }
+    end
     if clean.min ~= nil and clean.max ~= nil and clean.min > clean.max then
         error("UI_INVALID_RANGE", 0)
     end
@@ -148,6 +203,27 @@ local function sanitizeNode(node, depth, counter)
             local optLbl = sanitizeOptionalText(opt.label, "option_label") or optVal
             clean.options[i] = { value = optVal, label = optLbl }
         end
+    end
+    if node.drawable ~= nil then
+        if type(node.drawable) ~= "table" then
+            error("UI_INVALID_DRAWABLE", 0)
+        end
+        local drKind = node.drawable.kind
+        if drKind ~= "css" and drKind ~= "nine_slice" and drKind ~= "image" then
+            error("UI_INVALID_DRAWABLE_KIND", 0)
+        end
+        if type(node.drawable.states) ~= "table" or #node.drawable.states == 0 or #node.drawable.states > 8 then
+            error("UI_INVALID_DRAWABLE_STATES", 0)
+        end
+        local cleanStates = {}
+        for i, st in ipairs(node.drawable.states) do
+            cleanStates[i] = sanitizeOptionalText(st, "drawable_state") or ""
+        end
+        clean.drawable = {
+            kind = drKind,
+            states = cleanStates,
+            borderWidth = sanitizeOptionalInt(node.drawable.borderWidth, "border_width"),
+        }
     end
     if node.children ~= nil then
         if type(node.children) ~= "table" then
@@ -460,6 +536,15 @@ exports.create = function(host, registry)
             end,
             observeViews = observeViews,
             listConflicts = listConflicts,
+            listGameLayouts = function()
+                if hostUi and type(hostUi.listGameLayouts) == "function" then
+                    local ok, list = pcall(hostUi.listGameLayouts)
+                    if ok and type(list) == "table" then
+                        return list
+                    end
+                end
+                return {}
+            end,
         })
     end
 
@@ -484,6 +569,9 @@ exports.create = function(host, registry)
         updatePatch = updatePatch,
         removePatch = removePatch,
         revokeOwnerGeneration = revokeOwnerGeneration,
+        revokeMod = function(ownerModId)
+            return revokeOwnerGeneration(ownerModId, nil)
+        end,
         observeViews = observeViews,
         listConflicts = listConflicts,
         flush = flush,

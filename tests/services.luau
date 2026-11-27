@@ -4,6 +4,9 @@ local Tasks = require("./services/tasks")
 local Lifecycle = require("./services/lifecycle")
 local Registry = require("./services/registry")
 local RuntimeManager = require("./services/runtime-manager")
+local UiManager = require("./services/ui-manager")
+local ModsUi = require("./services/mods-ui")
+local UiKit = require("./lib/ui-kit")
 local Facade = require("./lib/facade")
 
 return {
@@ -236,5 +239,100 @@ return {
         assert(completed == 1 and not pcall(task.poll))
         lifecycle.stop(); registry.stop()
         assert(not pcall(lifecycle.snapshot) and not pcall(registry.descriptors))
+
+        -- Verify UiKit.CloseButton, UiKit.IconButton, UiKit.MinimizeButton, UiKit.WindowControls, UiKit.Carousel, cx/cva, UiManager className/tooltip preservation, and ModsUi header/footer layout.
+        assert(UiKit.cx("p-1", { ["font-bold"] = true, hidden = false }) == "p-1 font-bold", "UiKit.cx")
+        local badgeCva = UiKit.cva("simoder-badge", {
+            variants = { tone = { ok = "simoder-badge-ok", muted = "simoder-badge-muted" } },
+            defaultVariants = { tone = "muted" },
+        })
+        assert(badgeCva({ tone = "ok" }) == "simoder-badge simoder-badge-ok", "UiKit.cva")
+        local defaultClose = UiKit.CloseButton({ id = "my_close", action = "close_panel", tooltip = "Close", className = "p-1" })
+        assert(defaultClose.kind == "button" and defaultClose.tone == "close" and defaultClose.action == "close_panel")
+        assert(defaultClose.tooltip == "Close" and defaultClose.className == "p-1" and defaultClose.disabled == false)
+        local inlineClose = UiKit.CloseButton({ placement = "inline", disabled = true })
+        assert(inlineClose.kind == "button" and inlineClose.tone == "close-inline" and inlineClose.action == "close" and inlineClose.disabled == true)
+        local roundIcon = UiKit.IconButton({ id = "my_icon", icon = "settings", shape = "round", size = "md", placement = "inline", tooltip = "Settings" })
+        assert(roundIcon.kind == "button" and roundIcon.tone == "icon-inline" and roundIcon.icon == "settings" and string.find(roundIcon.className, "simoder%-icon%-btn%-round", 1) ~= nil)
+        local minBtn = UiKit.MinimizeButton({ id = "my_min", tooltip = "Minimize" })
+        assert(minBtn.kind == "button" and minBtn.tone == "minimize" and minBtn.icon == "minimize" and string.find(minBtn.className, "simoder%-close%-btn", 1) ~= nil)
+        local winCtrls = UiKit.WindowControls({ id = "win_ctrls", minimizable = true, closable = true })
+        assert(winCtrls.kind == "row" and winCtrls.tone == "window-controls" and #winCtrls.children == 2)
+        local carousel = UiKit.Carousel({ id = "my_carousel", activeIndex = 1, slides = { UiKit.Text("A"), UiKit.Text("B") } })
+        assert(carousel.kind == "panel" and #carousel.children == 2 and carousel.children[1].text == "B" and carousel.children[2].tone == "pagination-dots")
+
+        local committedPatches = nil
+        local uiHost = {
+            ui = {
+                observeViews = function() return { phase = "launcher.menu", locale = "en-us", views = { "launcher.menu" } } end,
+                commitPatches = function(_rev, list) committedPatches = list end,
+                pollEvents = function() return {} end,
+            },
+            mods = {
+                list = function()
+                    return { nativeMods = {}, devUiMods = {}, authoringMods = {}, baseReady = true }
+                end,
+            },
+        }
+        local uiMgr = UiManager.create(uiHost)
+        uiMgr.registerPatch({
+            patchId = "panel_with_close",
+            ownerModId = "demo.mod",
+            ownerGeneration = 1,
+            view = "launcher.menu",
+            slot = "menu.actions",
+            op = "append",
+            node = UiKit.Panel({
+                className = "p-2 mb-1",
+                children = { defaultClose, roundIcon, minBtn, UiKit.Input({ source = UiKit.GameUi.Common.TextInput, value = "search" }), UiKit.Keybind({ source = UiKit.GameUi.Common.StandardButton, value = "Ctrl+G" }), UiKit.Tabs({ source = UiKit.GameUi.Common.HorizontalTab, activeTab = "mods", tabs = { UiKit.Tab({ id = "mods", label = "Mods" }) } }) },
+            }),
+        })
+        uiMgr.flush()
+        assert(type(committedPatches) == "table" and #committedPatches == 1)
+        assert(committedPatches[1].node.className == "p-2 mb-1")
+        assert(committedPatches[1].node.children[1].tone == "close" and committedPatches[1].node.children[1].tooltip == "Close")
+        assert(committedPatches[1].node.children[2].kind == "button" and committedPatches[1].node.children[2].tone == "icon-inline" and committedPatches[1].node.children[2].icon == "settings")
+        assert(committedPatches[1].node.children[3].kind == "button" and committedPatches[1].node.children[3].tone == "minimize" and committedPatches[1].node.children[3].icon == "minimize")
+        assert(committedPatches[1].node.children[4].source == UiKit.GameUi.Common.TextInput and committedPatches[1].node.children[4].value == "search")
+        assert(committedPatches[1].node.children[5].source == UiKit.GameUi.Common.StandardButton and committedPatches[1].node.children[5].value == "Ctrl+G")
+        assert(committedPatches[1].node.children[6].source == UiKit.GameUi.Common.HorizontalTab and committedPatches[1].node.children[6].value == "mods")
+
+        -- Reject unsafe characters in className
+        assert(not pcall(uiMgr.registerPatch, {
+            patchId = "bad_cls",
+            ownerModId = "demo.mod",
+            ownerGeneration = 1,
+            view = "launcher.menu",
+            slot = "menu.actions",
+            op = "append",
+            node = UiKit.Panel({ className = "bad<script>" }),
+        }))
+        uiMgr.removePatch("demo.mod", "panel_with_close")
+
+        local modsUi = ModsUi.create(uiHost, uiMgr, nil)
+        modsUi.openModal()
+        local modalPatch = nil
+        for _, p in ipairs(committedPatches or {}) do
+            if p.patchId == "simoder.base.mods-modal" then
+                modalPatch = p
+            end
+        end
+        assert(modalPatch ~= nil, "mods-modal patch must be registered when open")
+        assert(modalPatch.node.kind == "modal")
+        assert(modalPatch.node.action == "close_mods")
+        assert(type(modalPatch.node.label) == "string" and #modalPatch.node.label > 0)
+        local footerNode = nil
+        for _, child in ipairs(modalPatch.node.children) do
+            assert(child.id ~= "mods_modal_header_row", "duplicate header row must not be inside modal body")
+            if child.tone == "footer" then
+                footerNode = child
+            end
+        end
+        assert(footerNode ~= nil and #footerNode.children == 1 and footerNode.children[1].id == "mods_refresh")
+        assert(UiKit.TabVariants.Palette == "palette" and UiKit.TabVariants.Rounded == "rounded")
+        local paletteTabs = UiKit.Tabs({ id = "t_pal", variant = UiKit.TabVariants.Segmented, tabs = { UiKit.Tab({ id = "a", label = "A" }) } })
+        assert(string.find(paletteTabs.className or "", "simoder%-tabs%-segmented", 1) ~= nil)
+        modsUi.stop()
+        uiMgr.stop()
     end,
 }
