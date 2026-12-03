@@ -1,0 +1,57 @@
+# English localization dictionary for Simoder-Base Mods UI
+triggerLabel: Mods
+regionTriggerLabel: Region Mods
+modalTitle: Simoder — Mods & Native DLL Security
+regionModalTitlePrefix: "Region Mods — "
+regionNotice: Per-region mod context: changes here apply only when playing this region without leaking into other regions.
+regionOnBadge: REGION ON
+regionOffBadge: REGION OFF
+refreshLabel: Refresh
+closeLabel: Close
+nativeHeader: Native DLL Modules (Unrestricted Machine Code)
+nativeNotice: Native .dll mods execute unrestricted Win32 code outside the Luau sandbox. Verify each SHA-256 digest before granting trust.
+noNativeMods: No native .dll mods discovered under mods/.
+installedHeader: Installed & Script / Data Mods
+baseRequiredBadge: CORE REQUIRED
+noAuthoringMods: No script or property mods discovered yet.
+approveLabel: Approve & Load
+approveDevUiLabel: Approve & Enable
+denyLabel: Deny
+revokeLabel: Revoke
+enableLabel: Enable
+disableLabel: Disable
+statusPending: PENDING APPROVAL
+statusActive: ACTIVE
+statusDenied: DENIED
+statusFailed: FAILED
+shaPrefix: "SHA-256: "
+entryPrefix: "DLL: "
+scriptEntryPrefix: "Script: "
+devUiBadge: DEV UI (DOM)
+tabNative: Native DLLs
+tabMods: Installed Mods
+searchPlaceholder: Filter mods by name or ID...
+noMatchingMods: No mods match the current filter.
+updateBadge: UPDATE AVAILABLE
+updateAction: Update
+updatingAction: Updating...
+retryAction: Retry
+manualAction: Install Manually
+manualModalTitle: Manual Update Required
+manualInstructions: This native module or Simoder core binary is currently in use by SimCity.exe and cannot be replaced while running. Download the package and copy the file into the game directory after quitting SimCity.
+openDownloadPage: Open Download Page
+checkUpdatesLabel: Check Updates
+tabKeybinds: KeyBinds
+keybindsHeader: Mod KeyBinds & Shortcuts
+keybindsNotice: Click a shortcut button to capture a new key combination (Esc cancels, Backspace unbinds). Conflicting bindings are highlighted in red.
+noKeybinds: No mod keybinds registered yet.
+keybindsSearchPlaceholder: Filter keybinds by title, mod, or key...
+unboundLabel: Unbound
+resetLabel: Reset
+conflictBadge: CONFLICT
+conflictsWithPrefix: "Conflicts with: "
+defaultPrefix: "Default: "
+tabDevelopment: Development
+devHeader: Developer Tools & Mod Extensions
+devNotice: Launch standalone non-modal developer tools registered by active mods.
+openToolLabel: Open

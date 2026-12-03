@@ -2,7 +2,8 @@ local UiKit = require("../lib/ui-kit")
 
 local exports = {}
 
-exports.buildKeybindsSection = function(snapshotKeybinds, keybindSearchQuery, t, actionMap)
+exports.buildKeybindsSection = function(snapshotKeybinds, keybindSearchQuery, t, actionMap, kit)
+    local UiKit = kit or UiKit
     local kbNeedle = string.lower(keybindSearchQuery or "")
     local keybindCards = {}
     for _, kb in ipairs(snapshotKeybinds) do
@@ -40,6 +41,7 @@ exports.buildKeybindsSection = function(snapshotKeybinds, keybindSearchQuery, t,
             actionMap[bindBtnId] = { kind = "rebind_key", keybindId = kbId }
             local actionRow = {
                 UiKit.Keybind({
+                    source = UiKit.GameUi.Common.StandardButton,
                     id = bindBtnId,
                     value = kb.boundChord,
                     placeholder = t.unboundLabel,
@@ -67,22 +69,19 @@ exports.buildKeybindsSection = function(snapshotKeybinds, keybindSearchQuery, t,
     if #keybindCards == 0 then
         table.insert(keybindCards, UiKit.MutedText(t.noKeybinds))
     end
-    return UiKit.Panel({
-        children = {
-            UiKit.Title(t.keybindsHeader),
-            UiKit.MutedText(t.keybindsNotice),
-            UiKit.Input({
-                id = "keybinds_search_input",
-                value = keybindSearchQuery,
-                placeholder = t.keybindsSearchPlaceholder,
-                action = "filter_keybinds",
-            }),
-            UiKit.ScrollPanel({
-                id = "mods_keybinds_scroll",
-                children = keybindCards,
-            }),
-        },
-    })
+    return {
+        UiKit.MutedText(t.keybindsNotice),
+        UiKit.Input({
+            id = "keybinds_search_input",
+            value = keybindSearchQuery,
+            placeholder = t.keybindsSearchPlaceholder,
+            action = "filter_keybinds",
+        }),
+        UiKit.ScrollPanel({
+            id = "mods_keybinds_scroll",
+            children = keybindCards,
+        }),
+    }
 end
 
 return exports

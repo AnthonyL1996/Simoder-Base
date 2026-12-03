@@ -10,124 +10,6 @@ local exports = {}
 local BASE_MOD_ID = "simoder.base"
 local BASE_GENERATION = 1
 
-local STRINGS = {
-    en = {
-        triggerLabel = "Mods",
-        regionTriggerLabel = "Region Mods",
-        modalTitle = "Simoder — Mods & Native DLL Security",
-        regionModalTitlePrefix = "Region Mods — ",
-        regionNotice = "Per-region mod context: changes here apply only when playing this region without leaking into other regions.",
-        regionOnBadge = "REGION ON",
-        regionOffBadge = "REGION OFF",
-        refreshLabel = "Refresh",
-        closeLabel = "Close",
-        nativeHeader = "Native DLL Modules (Unrestricted Machine Code)",
-        nativeNotice = "Native .dll mods execute unrestricted Win32 code outside the Luau sandbox. Verify each SHA-256 digest before granting trust.",
-        noNativeMods = "No native .dll mods discovered under mods/.",
-        installedHeader = "Installed & Script / Data Mods",
-        baseRequiredBadge = "CORE REQUIRED",
-        noAuthoringMods = "No script or property mods discovered yet.",
-        approveLabel = "Approve & Load",
-        approveDevUiLabel = "Approve & Enable",
-        denyLabel = "Deny",
-        revokeLabel = "Revoke",
-        enableLabel = "Enable",
-        disableLabel = "Disable",
-        statusPending = "PENDING APPROVAL",
-        statusActive = "ACTIVE",
-        statusDenied = "DENIED",
-        statusFailed = "FAILED",
-        shaPrefix = "SHA-256: ",
-        entryPrefix = "DLL: ",
-        scriptEntryPrefix = "Script: ",
-        devUiBadge = "DEV UI (DOM)",
-        tabNative = "Native DLLs",
-        tabMods = "Installed Mods",
-        searchPlaceholder = "Filter mods by name or ID...",
-        noMatchingMods = "No mods match the current filter.",
-        updateBadge = "UPDATE AVAILABLE",
-        updateAction = "Update",
-        updatingAction = "Updating...",
-        retryAction = "Retry",
-        manualAction = "Install Manually",
-        manualModalTitle = "Manual Update Required",
-        manualInstructions = "This native module or Simoder core binary is currently in use by SimCity.exe and cannot be replaced while running. Download the package and copy the file into the game directory after quitting SimCity.",
-        openDownloadPage = "Open Download Page",
-        checkUpdatesLabel = "Check Updates",
-        tabKeybinds = "KeyBinds",
-        keybindsHeader = "Mod KeyBinds & Shortcuts",
-        keybindsNotice = "Click a shortcut button to capture a new key combination (Esc cancels, Backspace unbinds). Conflicting bindings are highlighted in red.",
-        noKeybinds = "No mod keybinds registered yet.",
-        keybindsSearchPlaceholder = "Filter keybinds by title, mod, or key...",
-        unboundLabel = "Unbound",
-        resetLabel = "Reset",
-        conflictBadge = "CONFLICT",
-        conflictsWithPrefix = "Conflicts with: ",
-        defaultPrefix = "Default: ",
-    },
-    pl = {
-        triggerLabel = "Mody",
-        regionTriggerLabel = "Mody regionu",
-        modalTitle = "Simoder — Mody i bezpieczeństwo natywnych DLL",
-        regionModalTitlePrefix = "Mody regionu — ",
-        regionNotice = "Kontekst modów regionu: zmiany tutaj dotyczą wyłącznie wybranego regionu i nie przenoszą się na inne regiony.",
-        regionOnBadge = "WŁ. W REGIONIE",
-        regionOffBadge = "WYŁ. W REGIONIE",
-        refreshLabel = "Odśwież",
-        closeLabel = "Zamknij",
-        nativeHeader = "Moduły natywne DLL (nieograniczony kod maszynowy)",
-        nativeNotice = "Natywne mody .dll działają poza piaskownicą Luau. Zweryfikuj sumę SHA-256 każdego pliku przed zatwierdzeniem.",
-        noNativeMods = "Nie wykryto żadnych modów natywnych .dll w katalogu mods/.",
-        installedHeader = "Zainstalowane mody skryptowe i danych",
-        baseRequiredBadge = "WYMAGANY BAZOWY",
-        noAuthoringMods = "Nie wykryto jeszcze modów skryptowych ani zasobów.",
-        approveLabel = "Zatwierdź i załaduj",
-        approveDevUiLabel = "Zatwierdź i włącz",
-        denyLabel = "Odrzuć",
-        revokeLabel = "Cofnij zgodę",
-        enableLabel = "Włącz",
-        disableLabel = "Wyłącz",
-        statusPending = "OCZEKUJE NA ZGODĘ",
-        statusActive = "AKTYWNY",
-        statusDenied = "ODRZUCONY",
-        statusFailed = "BŁĄD",
-        shaPrefix = "SHA-256: ",
-        entryPrefix = "DLL: ",
-        scriptEntryPrefix = "Skrypt: ",
-        devUiBadge = "DEV UI (DOM)",
-        tabNative = "Natywne DLL",
-        tabMods = "Zainstalowane mody",
-        searchPlaceholder = "Filtruj mody po nazwie lub ID...",
-        noMatchingMods = "Żaden mod nie pasuje do filtra.",
-        updateBadge = "DOSTĘPNA AKTUALIZACJA",
-        updateAction = "Aktualizuj",
-        updatingAction = "Aktualizowanie...",
-        retryAction = "Spróbuj ponownie",
-        manualAction = "Zainstaluj ręcznie",
-        manualModalTitle = "Wymagana instalacja ręczna",
-        manualInstructions = "Ten moduł natywny lub rdzeń Simodera jest aktualnie zablokowany przez proces gry SimCity.exe. Pobierz paczkę i podmień plik w folderze gry po wyłączeniu SimCity.",
-        openDownloadPage = "Otwórz stronę pobierania",
-        checkUpdatesLabel = "Sprawdź aktualizacje",
-        tabKeybinds = "Skróty",
-        keybindsHeader = "Skróty klawiszowe modów",
-        keybindsNotice = "Kliknij przycisk skrótu, aby przypisać nową kombinację (Esc anuluje, Backspace odpina). Konflikty są zaznaczone na czerwono.",
-        noKeybinds = "Żaden mod nie zarejestrował jeszcze skrótów klawiszowych.",
-        keybindsSearchPlaceholder = "Filtruj skróty po nazwie, modzie lub klawiszu...",
-        unboundLabel = "Nieprzypisany",
-        resetLabel = "Resetuj",
-        conflictBadge = "KONFLIKT",
-        conflictsWithPrefix = "Konflikt z: ",
-        defaultPrefix = "Domyślnie: ",
-    },
-}
-
-local function stringsForLocale(locale)
-    if type(locale) == "string" and string.sub(string.lower(locale), 1, 2) == "pl" then
-        return STRINGS.pl
-    end
-    return STRINGS.en
-end
-
 local function nativeStatusText(t, status)
     if status == "pending-approval" then return t.statusPending, "warning" end
     if status == "active" then return t.statusActive, "primary" end
@@ -136,9 +18,37 @@ local function nativeStatusText(t, status)
     return tostring(status or "unknown"), "muted"
 end
 
-exports.create = function(host, uiManager, autoUpdater)
+exports.create = function(host, uiManager, autoUpdater, devTools, windowManager, i18n)
     local hostMods = (type(host) == "table" and type(host.mods) == "table") and host.mods or nil
     local hostKeybinds = (type(host) == "table" and type(host.keybinds) == "table") and host.keybinds or nil
+    local modI18n = (type(i18n) == "table" and type(i18n.forMod) == "function") and i18n.forMod(BASE_MOD_ID) or nil
+    local rawI18n = (type(host) == "table" and type(host.i18n) == "table" and type(host.i18n.resolve) == "function") and host.i18n or nil
+    local t = setmetatable({}, {
+        __index = function(_, key)
+            if modI18n and type(modI18n.t) == "function" then
+                return modI18n.t(key)
+            end
+            if rawI18n then
+                local ok, text = pcall(rawI18n.resolve, BASE_MOD_ID, tostring(key))
+                if ok and type(text) == "string" then
+                    return text
+                end
+            end
+            return tostring(key)
+        end,
+        __call = function(_, key, params)
+            if modI18n and type(modI18n.t) == "function" then
+                return modI18n.t(key, params)
+            end
+            if rawI18n then
+                local ok, text = pcall(rawI18n.resolve, BASE_MOD_ID, tostring(key))
+                if ok and type(text) == "string" then
+                    return text
+                end
+            end
+            return tostring(key)
+        end,
+    })
     local stopped = false
     local modalOpen = false
     local activeTab = "native"
@@ -190,7 +100,7 @@ exports.create = function(host, uiManager, autoUpdater)
         local count = 0
         for _, kb in ipairs(snapshot.keybinds) do
             if type(kb) == "table" and kb.hasConflict == true then
-                count += 1
+                count = count + 1
             end
         end
         return count
@@ -201,7 +111,7 @@ exports.create = function(host, uiManager, autoUpdater)
         if type(list) ~= "table" then return 0 end
         for _, m in ipairs(list) do
             if type(m) == "table" and m.status == "pending-approval" then
-                count += 1
+                count = count + 1
             end
         end
         return count
@@ -240,6 +150,7 @@ exports.create = function(host, uiManager, autoUpdater)
             tostring(feedbackMsg or ""),
             tostring(snapshot.baseReady),
             tostring(autoUpdater and autoUpdater.countUpdates() or 0),
+            tostring(devTools and devTools.revision() or 0),
         }
         for _, m in ipairs(snapshot.nativeMods) do
             table.insert(parts, table.concat({
@@ -283,6 +194,19 @@ exports.create = function(host, uiManager, autoUpdater)
     end
 
     local function buildModalNode(t)
+        --[[ @summary Use installed game controls for actions in this modal only. ]]
+        local baseKit = UiKit
+        local function nativeButton(ctor, source, opts)
+            local copy = table.clone(opts)
+            copy.source = source
+            return ctor(copy)
+        end
+        local UiKit = setmetatable({
+            Button = function(opts) return nativeButton(baseKit.Button, baseKit.GameUi.Common.StandardButton, opts) end,
+            PrimaryButton = function(opts) return nativeButton(baseKit.PrimaryButton, baseKit.GameUi.Common.StandardButton, opts) end,
+            DangerButton = function(opts) return nativeButton(baseKit.DangerButton, baseKit.GameUi.Common.DangerButton, opts) end,
+            Input = function(opts) return nativeButton(baseKit.Input, baseKit.GameUi.Common.TextInput, opts) end,
+        }, { __index = baseKit })
         actionMap = {}
         local bodyChildren = {}
 
@@ -343,16 +267,12 @@ exports.create = function(host, uiManager, autoUpdater)
                 }))
             end
         end
-        table.insert(bodyChildren, UiKit.Panel({
-            children = {
-                UiKit.Title(t.nativeHeader),
-                UiKit.MutedText(t.nativeNotice),
-                UiKit.ScrollPanel({
-                    id = "mods_native_scroll",
-                    children = nativeCards,
-                }),
-            },
-        }))
+        local nativeHeader = UiKit.Title(t.nativeHeader)
+        local nativeNotice = UiKit.MutedText(t.nativeNotice)
+        local nativeScroll = UiKit.ScrollPanel({
+            id = "mods_native_scroll",
+            children = nativeCards,
+        })
 
         local authCards = {}
         local needle = string.lower(searchQuery)
@@ -571,35 +491,80 @@ exports.create = function(host, uiManager, autoUpdater)
             table.insert(bodyChildren, UiKit.Notice(feedbackMsg))
         end
 
-        local nativeSection = table.remove(nativeTabChildren)
-        local modsSection = UiKit.Panel({
-            children = {
-                UiKit.Title(t.installedHeader),
-                UiKit.Input({
-                    id = "mods_search_input",
-                    value = searchQuery,
-                    placeholder = t.searchPlaceholder,
-                    action = "filter_mods",
-                }),
-                UiKit.ScrollPanel({
-                    id = "mods_authoring_scroll",
-                    children = authCards,
-                }),
-            },
+        local modsSearch = UiKit.Input({
+            id = "mods_search_input",
+            value = searchQuery,
+            placeholder = t.searchPlaceholder,
+            action = "filter_mods",
+        })
+        local modsScroll = UiKit.ScrollPanel({
+            id = "mods_authoring_scroll",
+            children = authCards,
         })
 
         local keybindsSection = KeybindsView.buildKeybindsSection(
             snapshot.keybinds,
             keybindSearchQuery,
             t,
-            actionMap
+            actionMap,
+            UiKit
         )
+
+        local devCards = {}
+        if devTools and type(devTools.list) == "function" then
+            for _, dt in ipairs(devTools.list()) do
+                local btnId = "devtool_open_" .. dt.fullId
+                actionMap[btnId] = { kind = "invoke_dev_tool", fullId = dt.fullId }
+                local cardRows = {
+                    UiKit.Row({
+                        UiKit.Title(dt.title),
+                        dt.badge and UiKit.Badge(dt.badge, UiKit.Tones.Info) or UiKit.Badge(dt.ownerModId, UiKit.Tones.Muted),
+                    }),
+                }
+                if #dt.description > 0 then
+                    table.insert(cardRows, UiKit.MutedText(dt.description))
+                end
+                table.insert(cardRows, UiKit.Row({
+                    UiKit.PrimaryButton({
+                        id = btnId,
+                        label = dt.buttonLabel or t.openToolLabel,
+                        action = "invoke_dev_tool",
+                    }),
+                }))
+                table.insert(devCards, UiKit.Panel({
+                    id = "dev_card_" .. dt.fullId,
+                    children = cardRows,
+                }))
+            end
+        end
+        for _, m in ipairs(snapshot.devUiMods) do
+            if m.status == "active" then
+                table.insert(devCards, UiKit.Panel({
+                    id = "dev_ui_active_" .. tostring(m.modId),
+                    children = {
+                        UiKit.Row({
+                            UiKit.Title(tostring(m.name or m.modId)),
+                            UiKit.Badge(t.devUiBadge, UiKit.Tones.Info),
+                        }),
+                        UiKit.MutedText(t.scriptEntryPrefix .. tostring(m.entry or "") .. " (" .. tostring(m.modId) .. ")"),
+                    },
+                }))
+            end
+        end
+
+        if #devCards == 0 and activeTab == "development" then
+            activeTab = "native"
+        end
 
         local modalTitle = t.modalTitle
         if activeRegion ~= nil then
             modalTitle = t.regionModalTitlePrefix .. activeRegion.name .. " (#" .. activeRegion.id .. ")"
+        end
+
+        if activeRegion ~= nil then
             table.insert(bodyChildren, UiKit.Notice(t.regionNotice))
-            table.insert(bodyChildren, modsSection)
+            table.insert(bodyChildren, modsSearch)
+            table.insert(bodyChildren, modsScroll)
         else
             local kbTabBadge = nil
             if kbConflictCount > 0 then
@@ -607,30 +572,48 @@ exports.create = function(host, uiManager, autoUpdater)
             elseif #snapshot.keybinds > 0 then
                 kbTabBadge = tostring(#snapshot.keybinds)
             end
+            local tabList = {
+                UiKit.Tab({
+                    id = "native",
+                    label = t.tabNative,
+                    badge = pendingNative > 0 and tostring(pendingNative) or nil,
+                    children = { nativeHeader, nativeNotice, nativeScroll },
+                }),
+                UiKit.Tab({
+                    id = "mods",
+                    label = t.tabMods,
+                    badge = pendingDevUi > 0 and (tostring(pendingDevUi) .. " !") or tostring(#snapshot.authoringMods + #snapshot.devUiMods + 1),
+                    children = { modsSearch, modsScroll },
+                }),
+                UiKit.Tab({
+                    id = "keybinds",
+                    label = t.tabKeybinds,
+                    badge = kbTabBadge,
+                    children = keybindsSection,
+                }),
+            }
+            if #devCards > 0 then
+                table.insert(tabList, UiKit.Tab({
+                    id = "development",
+                    label = t.tabDevelopment,
+                    badge = tostring(#devCards),
+                    children = {
+                        UiKit.Title(t.devHeader),
+                        UiKit.MutedText(t.devNotice),
+                        UiKit.ScrollPanel({
+                            id = "mods_dev_scroll",
+                            children = devCards,
+                        }),
+                    },
+                }))
+            end
             table.insert(bodyChildren, UiKit.Tabs({
                 id = "mods_tabs",
+                source = UiKit.GameUi.Common.PaletteTab,
+                className = "simoder-mods-tabs",
                 activeTab = activeTab,
                 action = "switch_tab",
-                tabs = {
-                    UiKit.Tab({
-                        id = "native",
-                        label = t.tabNative,
-                        badge = pendingNative > 0 and tostring(pendingNative) or nil,
-                        children = { nativeSection },
-                    }),
-                    UiKit.Tab({
-                        id = "mods",
-                        label = t.tabMods,
-                        badge = pendingDevUi > 0 and (tostring(pendingDevUi) .. " !") or tostring(#snapshot.authoringMods + #snapshot.devUiMods + 1),
-                        children = { modsSection },
-                    }),
-                    UiKit.Tab({
-                        id = "keybinds",
-                        label = t.tabKeybinds,
-                        badge = kbTabBadge,
-                        children = { keybindsSection },
-                    }),
-                },
+                tabs = tabList,
             }))
         end
 
@@ -655,11 +638,6 @@ exports.create = function(host, uiManager, autoUpdater)
                         label = t.openDownloadPage,
                         action = "open_manual_url",
                     }),
-                    UiKit.Button({
-                        id = "close_manual_btn",
-                        label = t.closeLabel,
-                        action = "close_manual_modal",
-                    }),
                 },
             })
         end
@@ -672,13 +650,9 @@ exports.create = function(host, uiManager, autoUpdater)
             footer = {
                 UiKit.Button({
                     id = "mods_refresh",
+                    source = UiKit.GameUi.Common.StandardButton,
                     label = t.refreshLabel,
                     action = "refresh_mods",
-                }),
-                UiKit.DangerButton({
-                    id = "mods_close",
-                    label = t.closeLabel,
-                    action = "close_mods",
                 }),
             },
         })
@@ -749,9 +723,18 @@ exports.create = function(host, uiManager, autoUpdater)
         end
         if action == "switch_tab" then
             local rawTab = tostring(ev.value or targetId or "native")
-            local nextTab = (rawTab == "mods" or rawTab == "keybinds") and rawTab or "native"
+            local nextTab = (rawTab == "mods" or rawTab == "keybinds" or rawTab == "development") and rawTab or "native"
             if nextTab ~= activeTab then
                 activeTab = nextTab
+                syncPatches(true)
+            end
+            return
+        end
+        if action == "invoke_dev_tool" then
+            local spec = targetId and actionMap[targetId] or nil
+            if spec and spec.kind == "invoke_dev_tool" and devTools and type(devTools.invoke) == "function" then
+                modalOpen = false
+                devTools.invoke(spec.fullId)
                 syncPatches(true)
             end
             return
@@ -882,17 +865,15 @@ exports.create = function(host, uiManager, autoUpdater)
         end
         lastRenderKey = key
 
-        local t = stringsForLocale(lastLocale)
+        -- Remove local t() shadowing because t is now initialized via hostI18n metatable above.
+
         local pending = countPendingNative() + countPendingDevUi()
         local updateCount = autoUpdater and autoUpdater.countUpdates() or 0
         local badgeText = nil
-        local triggerTone = nil
         if updateCount > 0 then
             badgeText = tostring(updateCount) .. " UP"
-            triggerTone = "warning"
         elseif pending > 0 then
             badgeText = tostring(pending)
-            triggerTone = "warning"
         end
 
         local triggerTargets = {
@@ -911,10 +892,12 @@ exports.create = function(host, uiManager, autoUpdater)
                 priority = 100,
                 node = UiKit.Button({
                     id = "mods_trigger_btn",
+                    source = item.view == "launcher.menu" and UiKit.GameUi.MainMenu.PlayButton or nil,
+                    appearance = item.view == "launcher.menu" and { height = 32 } or nil,
+                    anchor = item.view == "launcher.menu" and { target = UiKit.GameUi.Launcher.ViewUpdates, placement = "after", gap = 8, align = "center" } or nil,
                     label = t.triggerLabel,
                     badge = badgeText,
                     action = "open_mods",
-                    tone = triggerTone,
                 }),
             }, handleTriggerEvent)
         end
@@ -953,6 +936,9 @@ exports.create = function(host, uiManager, autoUpdater)
 
     local function tick()
         if stopped then return nil end
+        if windowManager and type(windowManager.pollAndDispatch) == "function" then
+            windowManager.pollAndDispatch()
+        end
         fetchSnapshot()
         if uiManager then
             local obs = uiManager.observeViews()

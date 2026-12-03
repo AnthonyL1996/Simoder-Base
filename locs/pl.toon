@@ -1,0 +1,57 @@
+# Polish localization dictionary for Simoder-Base Mods UI
+triggerLabel: Mody
+regionTriggerLabel: Mody regionu
+modalTitle: Simoder — Mody i bezpieczeństwo natywnych DLL
+regionModalTitlePrefix: "Mody regionu — "
+regionNotice: Kontekst modów regionu: zmiany tutaj dotyczą wyłącznie wybranego regionu i nie przenoszą się na inne regiony.
+regionOnBadge: WŁ. W REGIONIE
+regionOffBadge: WYŁ. W REGIONIE
+refreshLabel: Odśwież
+closeLabel: Zamknij
+nativeHeader: Moduły natywne DLL (nieograniczony kod maszynowy)
+nativeNotice: Natywne mody .dll działają poza piaskownicą Luau. Zweryfikuj sumę SHA-256 każdego pliku przed zatwierdzeniem.
+noNativeMods: Nie wykryto żadnych modów natywnych .dll w katalogu mods/.
+installedHeader: Zainstalowane mody skryptowe i danych
+baseRequiredBadge: WYMAGANY BAZOWY
+noAuthoringMods: Nie wykryto jeszcze modów skryptowych ani zasobów.
+approveLabel: Zatwierdź i załaduj
+approveDevUiLabel: Zatwierdź i włącz
+denyLabel: Odrzuć
+revokeLabel: Cofnij zgodę
+enableLabel: Włącz
+disableLabel: Wyłącz
+statusPending: OCZEKUJE NA ZGODĘ
+statusActive: AKTYWNY
+statusDenied: ODRZUCONY
+statusFailed: BŁĄD
+shaPrefix: "SHA-256: "
+entryPrefix: "DLL: "
+scriptEntryPrefix: "Skrypt: "
+devUiBadge: DEV UI (DOM)
+tabNative: Natywne DLL
+tabMods: Zainstalowane mody
+searchPlaceholder: Filtruj mody po nazwie lub ID...
+noMatchingMods: Żaden mod nie pasuje do filtra.
+updateBadge: DOSTĘPNA AKTUALIZACJA
+updateAction: Aktualizuj
+updatingAction: Aktualizowanie...
+retryAction: Spróbuj ponownie
+manualAction: Zainstaluj ręcznie
+manualModalTitle: Wymagana instalacja ręczna
+manualInstructions: Ten moduł natywny lub rdzeń Simodera jest aktualnie zablokowany przez proces gry SimCity.exe. Pobierz paczkę i podmień plik w folderze gry po wyłączeniu SimCity.
+openDownloadPage: Otwórz stronę pobierania
+checkUpdatesLabel: Sprawdź aktualizacje
+tabKeybinds: Skróty
+keybindsHeader: Skróty klawiszowe modów
+keybindsNotice: Kliknij przycisk skrótu, aby przypisać nową kombinację (Esc anuluje, Backspace odpina). Konflikty są zaznaczone na czerwono.
+noKeybinds: Żaden mod nie zarejestrował jeszcze skrótów klawiszowych.
+keybindsSearchPlaceholder: Filtruj skróty po nazwie, modzie lub klawiszu...
+unboundLabel: Nieprzypisany
+resetLabel: Resetuj
+conflictBadge: KONFLIKT
+conflictsWithPrefix: "Konflikt z: "
+defaultPrefix: "Domyślnie: "
+tabDevelopment: Deweloperskie
+devHeader: Narzędzia deweloperskie i rozszerzenia
+devNotice: Uruchamiaj osobne, niemodalne okna narzędzi zarejestrowanych przez aktywne mody.
+openToolLabel: Otwórz
