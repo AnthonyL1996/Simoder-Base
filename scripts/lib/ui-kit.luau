@@ -1,13 +1,15 @@
---[[ @summary Shared SimCity 2013 GlassBox declarative UI primitives and theme tones exported by Simoder-Base. ]]
+--[[ @summary Shared SimCity 2013 GlassBox declarative UI primitives backed strictly by native .layout / scrui controls. ]]
 
 local Tones = table.freeze({
     Default = "default",
     Primary = "primary",
+    Confirm = "confirm",
     Warning = "warning",
     Danger = "danger",
     Info = "info",
     Muted = "muted",
     Title = "title",
+    Code = "code",
     Footer = "footer",
     Scroll = "scroll",
     Close = "close",
@@ -18,11 +20,15 @@ local Tones = table.freeze({
     IconInline = "icon-inline",
     WindowControls = "window-controls",
     PaginationDots = "pagination-dots",
+    TreeFolder = "tree_folder",
+    TreeItem = "tree_item",
 })
 
 local Icons = table.freeze({
     Close = "close",
     Minimize = "minimize",
+    Maximize = "maximize",
+    Restore = "restore",
     Play = "play",
     Settings = "settings",
     Refresh = "refresh",
@@ -31,13 +37,13 @@ local Icons = table.freeze({
     Plus = "plus",
     ChevronLeft = "chevron-left",
     ChevronRight = "chevron-right",
+    ChevronUp = "chevron-up",
+    ChevronDown = "chevron-down",
 })
 
 local TabVariants = table.freeze({
     Palette = "palette",
-    Rounded = "rounded",
-    Segmented = "segmented",
-    Underline = "underline",
+    Horizontal = "horizontal",
 })
 
 local Animations = table.freeze({
@@ -46,6 +52,37 @@ local Animations = table.freeze({
     SlideUp = "simoder-anim-slide-up",
     SlideDown = "simoder-anim-slide-down",
     Scale = "simoder-anim-scale",
+})
+
+--[[ @summary Original SimCity UI resource identifiers shared 1:1 across Luau, TSX, and JSX. ]]
+local GameUi = table.freeze({
+    MainMenu = table.freeze({
+        PlayButton = "0x4C4E6600#237051648",
+    }),
+    Launcher = table.freeze({
+        ViewUpdates = 242330041,
+        CloseButton = "0xC3969E96#245250668",
+        MinimizeButton = "0xC3969E96#245250678",
+    }),
+    Common = table.freeze({
+        StandardButton = "0x17A4BA99#241725112",
+        ConfirmButton = "0x0BDF6A39#250014816",
+        DangerButton = "0x0BDF6A39#250014817",
+        CloseButton = "Layouts/GlobalUI/CloseButton.js#240419369",
+        InfoButton = "Layouts/GlobalUI/InfoButton.js",
+        CategoryButton = "Layouts/Palette/CategoryButtonWithIcon2.js",
+        ToggleButton = "Layouts/GlobalUI/toggleButton.js",
+        TextInput = "0x3C432A3C#226152775",
+        Dropdown = "Layouts/GlobalUI/SettingsDropdown.js",
+        Slider = "Layouts/GlobalUI/SettingsSlider.js",
+        Checkbox = "Layouts/GlobalUI/SettingsCheckbox.js",
+        ProgressBar = "Layouts/Region/ProgressBar_horizontal.js",
+        HorizontalTab = "0x14AB4FC4#242222015",
+        PaletteTab = "0xBA64B338#204051110",
+        PaletteTabStrip = table.freeze({ source = "0xE99FFF56", instanceId = 5 }),
+        TreeFolder = "0x99664CD5#240602255",
+        TreeItem = "0x21B0EFBC#246360711",
+    }),
 })
 
 local function appendClassValue(out, val)
@@ -123,6 +160,8 @@ local NativeClasses = table.freeze({
     Backdrop = "Progress_Back",
     PanelBackground = "Panel_Background",
     PanelAllRounded = "Panel_Background_AllRounded",
+    PanelAllSharp = "Panel_Background_AllSharp",
+    NotificationBg = "NotificationBG",
     PanelFooter = "Panel_Footer",
     PanelRecessed = "Panel_Recessed_Background",
     PanelFlatBottom = "Panel_flatFill_Bottom",
@@ -166,6 +205,36 @@ local Drawable = table.freeze({
     end,
 })
 
+local function resolveVisible(opts)
+    if type(opts) ~= "table" then return nil end
+    if opts.isVisible ~= nil then return opts.isVisible == true end
+    if opts.visible ~= nil then return opts.visible == true end
+    return nil
+end
+
+local function withCommon(opts, node)
+    if type(opts) ~= "table" then return node end
+    if opts.style ~= nil and node.style == nil then node.style = opts.style end
+    local vis = resolveVisible(opts)
+    if vis ~= nil and node.visible == nil then node.visible = vis end
+    if opts.width ~= nil and node.width == nil then node.width = opts.width end
+    if opts.height ~= nil and node.height == nil then node.height = opts.height end
+    if opts.children ~= nil and node.children == nil then node.children = opts.children end
+    return node
+end
+
+local function resolveDefaultButtonSource(opts)
+    if type(opts.source) == "string" and #opts.source > 0 then
+        return opts.source
+    end
+    if opts.tone == Tones.Danger then
+        return GameUi.Common.DangerButton
+    elseif opts.tone == Tones.Primary or opts.tone == Tones.Confirm then
+        return GameUi.Common.ConfirmButton
+    end
+    return GameUi.Common.StandardButton
+end
+
 local function buttonNode(opts)
     assert(type(opts) == "table", "UI_KIT_BUTTON_TABLE_REQUIRED")
     if opts.appearance ~= nil then
@@ -173,36 +242,46 @@ local function buttonNode(opts)
         local height = opts.appearance.height
         assert(height == nil or (type(height) == "number" and height >= 1 and height <= 128 and height == math.floor(height)), "UI_KIT_INVALID_HEIGHT")
     end
-    return {
-        kind = opts.source and "game_layout" or "button",
+    local resolvedSource = resolveDefaultButtonSource(opts)
+    return withCommon(opts, {
+        kind = "game_layout",
         id = opts.id,
         label = opts.label,
+        text = opts.copyText,
         badge = opts.badge,
         action = opts.action,
-        tone = opts.source and "native" or opts.tone,
-        value = opts.source,
+        tone = "native",
+        value = resolvedSource,
         height = opts.appearance and opts.appearance.height,
         anchor = opts.anchor,
         tooltip = opts.tooltip,
         className = opts.className,
-        drawable = opts.drawable,
+        checked = opts.checked == true,
         disabled = opts.disabled == true,
-    }
+        children = opts.children,
+    })
 end
 
 local function panelNode(opts)
     assert(type(opts) == "table", "UI_KIT_PANEL_TABLE_REQUIRED")
-    return {
+    local layoutRefs = nil
+    if opts.closable == true or opts.tone == "closable" then
+        layoutRefs = { GameUi.Launcher.CloseButton }
+    end
+    return withCommon(opts, {
         kind = "panel",
         id = opts.id,
         label = opts.label,
         text = opts.text,
         tone = opts.tone,
+        closable = opts.closable,
+        action = opts.action,
         className = opts.className,
         drawable = opts.drawable,
         selectable = opts.selectable,
+        layoutRefs = layoutRefs,
         children = opts.children or {},
-    }
+    })
 end
 
 local function rowNode(optsOrChildren)
@@ -210,13 +289,13 @@ local function rowNode(optsOrChildren)
         return { kind = "row", children = optsOrChildren }
     end
     local opts = optsOrChildren or {}
-    return {
+    return withCommon(opts, {
         kind = "row",
         id = opts.id,
         tone = opts.tone,
         className = opts.className,
         children = opts.children or {},
-    }
+    })
 end
 
 local function modalNode(opts)
@@ -239,22 +318,74 @@ local function modalNode(opts)
             children = footerButtons,
         })
     end
-    return {
+    return withCommon(opts, {
         kind = "modal",
         id = opts.id,
         label = opts.title or opts.label,
         action = opts.closeAction or opts.action,
         className = opts.className,
+        layoutRefs = (opts.closeAction or opts.action) and { GameUi.Launcher.CloseButton } or nil,
         children = children,
-    }
+    })
 end
 
---[[ @summary Original game UI identifiers shared by Luau and TSX components. ]]
-local GameUi = table.freeze({
-    MainMenu = table.freeze({ PlayButton = "0x4C4E6600#237051648" }),
-    Launcher = table.freeze({ ViewUpdates = 242330041 }),
-    Common = table.freeze({ StandardButton = "0x17A4BA99#241725112", ConfirmButton = "0x0BDF6A39#250014816", DangerButton = "0x0BDF6A39#250014817", TextInput = "0x3C432A3C#226152775", HorizontalTab = "0x14AB4FC4#242222015" }),
-})
+local function treeItemNode(opts)
+    local safeOpts = opts or {}
+    assert(type(safeOpts) == "table", "UI_KIT_TREE_ITEM_TABLE_REQUIRED")
+    local kids = safeOpts.children or {}
+    return withCommon(safeOpts, {
+        kind = "panel",
+        tone = Tones.TreeItem,
+        source = safeOpts.source or GameUi.Common.TreeItem,
+        id = safeOpts.id,
+        label = safeOpts.label,
+        badge = safeOpts.badge,
+        tooltip = safeOpts.tooltip or safeOpts.label,
+        action = safeOpts.action or "nav_select",
+        placeholder = safeOpts.expandAction or "tree_toggle_sub",
+        checked = safeOpts.active == true or safeOpts.checked == true,
+        disabled = safeOpts.disabled == true,
+        min = tonumber(safeOpts.depth) or 0,
+        minimizable = safeOpts.expanded ~= false,
+        className = safeOpts.className,
+        layoutRefs = #kids > 0 and { GameUi.Common.TreeFolder } or nil,
+        children = kids,
+    })
+end
+
+local function treeFolderNode(opts)
+    local safeOpts = opts or {}
+    assert(type(safeOpts) == "table", "UI_KIT_TREE_FOLDER_TABLE_REQUIRED")
+    return withCommon(safeOpts, {
+        kind = "panel",
+        tone = Tones.TreeFolder,
+        source = safeOpts.source or GameUi.Common.TreeFolder,
+        id = safeOpts.id,
+        label = safeOpts.label,
+        badge = safeOpts.badge,
+        action = safeOpts.action or "tree_toggle",
+        checked = safeOpts.expanded ~= false,
+        min = tonumber(safeOpts.depth) or 0,
+        className = safeOpts.className,
+        children = safeOpts.children or {},
+    })
+end
+
+local function selectNode(opts)
+    assert(type(opts) == "table", "UI_KIT_SELECT_TABLE_REQUIRED")
+    return withCommon(opts, {
+        kind = "select",
+        source = opts.source or GameUi.Common.Dropdown,
+        id = opts.id,
+        label = opts.label,
+        value = opts.value,
+        options = opts.options or {},
+        action = opts.action,
+        tone = opts.tone,
+        className = opts.className,
+        disabled = opts.disabled == true,
+    })
+end
 
 local UiKit = {
     Tones = Tones,
@@ -262,42 +393,62 @@ local UiKit = {
     TabVariants = TabVariants,
     Animations = Animations,
     NativeClasses = NativeClasses,
+    GameUi = GameUi,
+    Drawable = Drawable,
     cx = cx,
     cva = cva,
     Button = buttonNode,
-    GameUi = GameUi,
+    StandardButton = function(opts)
+        local copy = table.clone(opts or {})
+        copy.source = copy.source or GameUi.Common.StandardButton
+        return buttonNode(copy)
+    end,
+    ConfirmButton = function(opts)
+        local copy = table.clone(opts or {})
+        copy.source = copy.source or GameUi.Common.ConfirmButton
+        return buttonNode(copy)
+    end,
     PrimaryButton = function(opts)
-        local copy = table.clone(opts)
-        copy.tone = Tones.Primary
+        local copy = table.clone(opts or {})
+        copy.source = copy.source or GameUi.Common.ConfirmButton
         return buttonNode(copy)
     end,
     WarningButton = function(opts)
-        local copy = table.clone(opts)
-        copy.tone = Tones.Warning
+        local copy = table.clone(opts or {})
+        copy.source = copy.source or GameUi.Common.StandardButton
         return buttonNode(copy)
     end,
     DangerButton = function(opts)
-        local copy = table.clone(opts)
-        copy.tone = Tones.Danger
+        local copy = table.clone(opts or {})
+        copy.source = copy.source or GameUi.Common.DangerButton
         return buttonNode(copy)
     end,
-    --[[ @summary Reusable native-styled window close button backed by live in-memory scrui control assets and hover/click sounds. ]]
+    PlayButton = function(opts)
+        local copy = table.clone(opts or {})
+        copy.source = copy.source or GameUi.MainMenu.PlayButton
+        return buttonNode(copy)
+    end,
+    InfoButton = function(opts)
+        local copy = table.clone(opts or {})
+        copy.source = copy.source or GameUi.Common.InfoButton
+        return buttonNode(copy)
+    end,
     CloseButton = function(opts)
         local safeOpts = opts or {}
         assert(type(safeOpts) == "table", "UI_KIT_CLOSE_BUTTON_TABLE_REQUIRED")
         local placement = safeOpts.placement
         local tone = (placement == "inline") and Tones.CloseInline or Tones.Close
-        return {
+        return withCommon(safeOpts, {
             kind = "button",
             id = safeOpts.id,
             action = safeOpts.action or safeOpts.closeAction or "close",
             tone = tone,
             tooltip = safeOpts.tooltip,
             className = safeOpts.className,
+            layoutRefs = { GameUi.Launcher.CloseButton },
             disabled = safeOpts.disabled == true,
-        }
+        })
     end,
-    --[[ @summary Reusable round/square icon button supporting arbitrary icons/glyphs and native 4-state hover/click sounds. ]]
     IconButton = function(opts)
         local safeOpts = opts or {}
         assert(type(safeOpts) == "table", "UI_KIT_ICON_BUTTON_TABLE_REQUIRED")
@@ -312,13 +463,21 @@ local UiKit = {
             tone = Tones.Icon
         end
         local animCls = safeOpts.animate and Animations[safeOpts.animate] or safeOpts.animate
-        return {
+        local iconVal = safeOpts.icon or (variant == "minimize" and Icons.Minimize or (variant == "close" and Icons.Close or nil))
+        local refs = nil
+        if variant == "close" or iconVal == Icons.Close then
+            refs = { GameUi.Launcher.CloseButton }
+        elseif variant == "minimize" or iconVal == Icons.Minimize then
+            refs = { GameUi.Launcher.MinimizeButton }
+        end
+        return withCommon(safeOpts, {
             kind = "button",
             id = safeOpts.id,
             action = safeOpts.action or "click",
             tone = tone,
-            icon = safeOpts.icon or (variant == "minimize" and Icons.Minimize or (variant == "close" and Icons.Close or nil)),
+            icon = iconVal,
             tooltip = safeOpts.tooltip,
+            layoutRefs = refs,
             className = iconButtonVariants({
                 shape = safeOpts.shape or "round",
                 size = safeOpts.size or "md",
@@ -326,21 +485,21 @@ local UiKit = {
                 className = cx(animCls, safeOpts.className),
             }),
             disabled = safeOpts.disabled == true,
-        }
+        })
     end,
-    --[[ @summary Preset round minimize icon button. ]]
     MinimizeButton = function(opts)
         local safeOpts = opts or {}
         assert(type(safeOpts) == "table", "UI_KIT_MINIMIZE_BUTTON_TABLE_REQUIRED")
         local placement = safeOpts.placement or "top-right"
         local tone = (placement == "inline") and Tones.MinimizeInline or Tones.Minimize
-        return {
+        return withCommon(safeOpts, {
             kind = "button",
             id = safeOpts.id,
             action = safeOpts.action or "minimize",
             tone = tone,
             icon = safeOpts.icon or Icons.Minimize,
             tooltip = safeOpts.tooltip or "Minimize",
+            layoutRefs = { GameUi.Launcher.MinimizeButton },
             className = iconButtonVariants({
                 shape = safeOpts.shape or "round",
                 size = safeOpts.size or "md",
@@ -348,9 +507,8 @@ local UiKit = {
                 className = cx(safeOpts.className),
             }),
             disabled = safeOpts.disabled == true,
-        }
+        })
     end,
-    --[[ @summary Grouped window header controls (optional MinimizeButton + CloseButton + extra children). ]]
     WindowControls = function(opts)
         local safeOpts = opts or {}
         local children = {}
@@ -381,15 +539,14 @@ local UiKit = {
                 table.insert(children, ch)
             end
         end
-        return {
+        return withCommon(safeOpts, {
             kind = "row",
             id = safeOpts.id,
             tone = Tones.WindowControls,
             className = cx(safeOpts.inline == true and "simoder-window-controls-inline" or nil, safeOpts.className),
             children = children,
-        }
+        })
     end,
-    --[[ @summary Interactive pagination dot indicators for carousels and multi-step views. ]]
     PaginationDots = function(opts)
         local safeOpts = opts or {}
         assert(type(safeOpts) == "table", "UI_KIT_PAGINATION_DOTS_TABLE_REQUIRED")
@@ -401,7 +558,7 @@ local UiKit = {
                 table.insert(options, { value = tostring(i - 1), label = "Slide " .. tostring(i) })
             end
         end
-        return {
+        return withCommon(safeOpts, {
             kind = "row",
             id = safeOpts.id,
             tone = Tones.PaginationDots,
@@ -409,9 +566,8 @@ local UiKit = {
             action = safeOpts.action or "select_slide",
             options = options,
             className = safeOpts.className,
-        }
+        })
     end,
-    --[[ @summary Carousel container displaying the active slide and interactive PaginationDots. ]]
     Carousel = function(opts)
         local safeOpts = opts or {}
         assert(type(safeOpts) == "table", "UI_KIT_CAROUSEL_TABLE_REQUIRED")
@@ -444,8 +600,9 @@ local UiKit = {
     end,
     Toggle = function(opts)
         assert(type(opts) == "table", "UI_KIT_TOGGLE_TABLE_REQUIRED")
-        return {
+        return withCommon(opts, {
             kind = "toggle",
+            source = opts.source or GameUi.Common.Checkbox,
             id = opts.id,
             label = opts.label,
             action = opts.action,
@@ -453,7 +610,8 @@ local UiKit = {
             className = opts.className,
             checked = opts.checked == true,
             disabled = opts.disabled == true,
-        }
+            children = opts.children,
+        })
     end,
     Panel = panelNode,
     Card = panelNode,
@@ -470,9 +628,9 @@ local UiKit = {
     end,
     Input = function(opts)
         assert(type(opts) == "table", "UI_KIT_INPUT_TABLE_REQUIRED")
-        return {
+        return withCommon(opts, {
             kind = "input",
-            source = opts.source,
+            source = opts.source or GameUi.Common.TextInput,
             id = opts.id,
             label = opts.label,
             value = opts.value,
@@ -481,26 +639,15 @@ local UiKit = {
             tone = opts.tone,
             className = opts.className,
             disabled = opts.disabled == true,
-        }
+        })
     end,
-    Select = function(opts)
-        assert(type(opts) == "table", "UI_KIT_SELECT_TABLE_REQUIRED")
-        return {
-            kind = "select",
-            id = opts.id,
-            label = opts.label,
-            value = opts.value,
-            options = opts.options or {},
-            action = opts.action,
-            tone = opts.tone,
-            className = opts.className,
-            disabled = opts.disabled == true,
-        }
-    end,
+    Select = selectNode,
+    Dropdown = selectNode,
     Slider = function(opts)
         assert(type(opts) == "table", "UI_KIT_SLIDER_TABLE_REQUIRED")
-        return {
+        return withCommon(opts, {
             kind = "slider",
+            source = opts.source or GameUi.Common.Slider,
             id = opts.id,
             label = opts.label,
             value = opts.value ~= nil and tostring(opts.value) or nil,
@@ -511,12 +658,13 @@ local UiKit = {
             tone = opts.tone,
             className = opts.className,
             disabled = opts.disabled == true,
-        }
+        })
     end,
     Checkbox = function(opts)
         assert(type(opts) == "table", "UI_KIT_CHECKBOX_TABLE_REQUIRED")
-        return {
+        return withCommon(opts, {
             kind = "checkbox",
+            source = opts.source or GameUi.Common.Checkbox,
             id = opts.id,
             label = opts.label,
             checked = opts.checked == true,
@@ -524,25 +672,38 @@ local UiKit = {
             tone = opts.tone,
             className = opts.className,
             disabled = opts.disabled == true,
-        }
+        })
     end,
     Tabs = function(opts)
         assert(type(opts) == "table", "UI_KIT_TABS_TABLE_REQUIRED")
-        local variantCls = opts.variant and ("simoder-tabs-" .. tostring(opts.variant)) or nil
-        return {
+        local explicitSource = opts.source
+        local resolvedSource = explicitSource
+        if resolvedSource == nil then
+            resolvedSource = opts.variant == TabVariants.Horizontal and GameUi.Common.HorizontalTab or GameUi.Common.PaletteTab
+        end
+        local children = table.clone(opts.tabs or opts.children or {})
+        local bg = opts.background
+        if bg == nil and explicitSource == nil and resolvedSource == GameUi.Common.PaletteTab then
+            bg = GameUi.Common.PaletteTabStrip
+        end
+        if bg ~= nil and bg ~= false then
+            assert(type(bg) == "table" and type(bg.source) == "string" and type(bg.instanceId) == "number", "UI_KIT_TABS_BACKGROUND_REQUIRED")
+            table.insert(children, { kind = "game_layout", id = "__simoder_tab_background", value = bg.source, label = tostring(bg.instanceId) })
+        end
+        return withCommon(opts, {
             kind = "tabs",
-            source = opts.source,
+            source = resolvedSource,
             id = opts.id,
             value = opts.activeTab or opts.value,
             action = opts.action,
             tone = opts.tone or opts.variant,
-            className = cx(variantCls, opts.className),
-            children = opts.tabs or opts.children or {},
-        }
+            className = opts.className,
+            children = children,
+        })
     end,
     Tab = function(opts)
         assert(type(opts) == "table", "UI_KIT_TAB_TABLE_REQUIRED")
-        return {
+        return withCommon(opts, {
             kind = "tab",
             id = opts.id,
             label = opts.label,
@@ -550,12 +711,13 @@ local UiKit = {
             action = opts.action,
             className = opts.className,
             children = opts.children or {},
-        }
+        })
     end,
     ProgressBar = function(opts)
         assert(type(opts) == "table", "UI_KIT_PROGRESS_TABLE_REQUIRED")
-        return {
+        return withCommon(opts, {
             kind = "progress",
+            source = opts.source or GameUi.Common.ProgressBar,
             id = opts.id,
             label = opts.label,
             value = opts.value ~= nil and tostring(opts.value) or "0",
@@ -563,7 +725,7 @@ local UiKit = {
             max = opts.max or 100,
             tone = opts.tone,
             className = opts.className,
-        }
+        })
     end,
     Row = rowNode,
     Text = function(text, tone, className, selectable)
@@ -581,17 +743,39 @@ local UiKit = {
         if selectable == true then t.selectable = true end
         return t
     end,
+    CodeBlock = function(code, className)
+        return { kind = "text", text = tostring(code or ""), tone = Tones.Code, className = className, selectable = true }
+    end,
     Badge = function(label, tone, className)
+        if type(label) == "table" then
+            return withCommon(label, { kind = "badge", id = label.id, label = label.label or "", tone = label.tone or Tones.Muted, className = label.className })
+        end
         return { kind = "badge", label = label, tone = tone or Tones.Muted, className = className }
     end,
+    NotificationIndicator = function(opts)
+        local safeOpts = type(opts) == "table" and opts or {}
+        local lbl = safeOpts.count ~= nil and tostring(safeOpts.count) or safeOpts.label
+        return withCommon(safeOpts, {
+            kind = "notification_indicator",
+            id = safeOpts.id,
+            label = lbl,
+            source = safeOpts.source,
+            tone = safeOpts.tone,
+            className = safeOpts.className,
+            children = safeOpts.children,
+        })
+    end,
     Divider = function(className)
+        if type(className) == "table" then
+            return withCommon(className, { kind = "divider", id = className.id, className = className.className })
+        end
         return { kind = "divider", className = className }
     end,
     Keybind = function(opts)
         assert(type(opts) == "table", "UI_KIT_KEYBIND_TABLE_REQUIRED")
-        return {
+        return withCommon(opts, {
             kind = "keybind",
-            source = opts.source,
+            source = opts.source or GameUi.Common.StandardButton,
             id = opts.id,
             label = opts.label,
             value = opts.value,
@@ -600,16 +784,18 @@ local UiKit = {
             tone = opts.tone,
             className = opts.className,
             disabled = opts.disabled == true,
-        }
+        })
     end,
-    --[[ @summary Two-column NavigationDrawer + Workspace layout (EAWebKit-safe, zero flex/calc). ]]
+    TreeFolder = treeFolderNode,
+    TreeItem = treeItemNode,
+    NavItem = treeItemNode,
     SplitView = function(opts)
         local safeOpts = opts or {}
         assert(type(safeOpts) == "table", "UI_KIT_SPLIT_VIEW_TABLE_REQUIRED")
-        return {
+        return withCommon(safeOpts, {
             kind = "split_view",
             id = safeOpts.id,
-            width = safeOpts.drawerWidth or 240,
+            width = safeOpts.drawerWidth or 280,
             checked = safeOpts.collapsed == true,
             className = safeOpts.className,
             children = {
@@ -624,37 +810,22 @@ local UiKit = {
                     children = safeOpts.content or {},
                 }),
             },
-        }
-    end,
-    --[[ @summary Selectable NavigationDrawer item button. ]]
-    NavItem = function(opts)
-        local safeOpts = opts or {}
-        assert(type(safeOpts) == "table", "UI_KIT_NAV_ITEM_TABLE_REQUIRED")
-        return buttonNode({
-            id = safeOpts.id,
-            label = safeOpts.label,
-            badge = safeOpts.badge,
-            action = safeOpts.action or "nav_select",
-            tone = safeOpts.active == true and Tones.Info or Tones.Default,
-            className = cx("simoder-nav-item", safeOpts.active == true and "simoder-nav-item-active" or nil, safeOpts.className),
         })
     end,
-    --[[ @summary Isolated component preview stage (ShadowRoot in AppWindow, direct container in EAWebKit). ]]
     PreviewStage = function(opts)
         local safeOpts = opts or {}
         assert(type(safeOpts) == "table", "UI_KIT_PREVIEW_STAGE_TABLE_REQUIRED")
-        return {
+        return withCommon(safeOpts, {
             kind = "preview_stage",
             id = safeOpts.id,
             tone = safeOpts.tone or "light",
             className = safeOpts.className,
             children = safeOpts.children or {},
-        }
+        })
     end,
-    --[[ @summary Native SimCity declarative .layout subtree positioned via the two-pass scrui pin engine. ]]
     GameLayout = function(opts)
         assert(type(opts) == "table" and type(opts.layout) == "string", "UI_KIT_GAME_LAYOUT_REQUIRED")
-        return {
+        return withCommon(opts, {
             kind = "game_layout",
             id = opts.id,
             value = opts.layout,
@@ -665,10 +836,52 @@ local UiKit = {
             height = opts.height,
             action = opts.action,
             className = opts.className,
-        }
+            children = opts.children,
+        })
     end,
-    Drawable = Drawable,
+    Window = function(opts)
+        local safeOpts = opts or {}
+        assert(type(safeOpts) == "table", "UI_KIT_WINDOW_TABLE_REQUIRED")
+        local children = table.clone(safeOpts.children or {})
+        if type(safeOpts.footer) == "table" and #safeOpts.footer > 0 then
+            table.insert(children, {
+                kind = "row",
+                id = safeOpts.footerId,
+                tone = Tones.Footer,
+                children = table.clone(safeOpts.footer),
+            })
+        end
+        return withCommon(safeOpts, {
+            kind = "window",
+            id = safeOpts.id,
+            label = safeOpts.title or safeOpts.label,
+            action = safeOpts.closeAction or safeOpts.action,
+            closable = safeOpts.closable ~= false,
+            minimizable = safeOpts.minimizable == true,
+            defaultX = safeOpts.defaultX,
+            defaultY = safeOpts.defaultY,
+            width = safeOpts.width,
+            height = safeOpts.height,
+            className = safeOpts.className,
+            layoutRefs = (function()
+                local refs = {}
+                if safeOpts.closable ~= false and (safeOpts.closeAction or safeOpts.action) then
+                    table.insert(refs, GameUi.Launcher.CloseButton)
+                end
+                if safeOpts.minimizable == true then
+                    table.insert(refs, GameUi.Launcher.MinimizeButton)
+                end
+                return #refs > 0 and refs or nil
+            end)(),
+            children = children,
+        })
+    end,
     Modal = modalNode,
 }
+
+local okCustom, CustomKit = pcall(require, "./custom/init")
+if okCustom and type(CustomKit) == "table" then
+    UiKit.Custom = CustomKit
+end
 
 return table.freeze(UiKit)

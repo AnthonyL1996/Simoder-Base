@@ -1,97 +1,25 @@
 /**
- * Single-container SimCity `Tabs` renderer supporting `palette` (default),
- * `rounded`, `segmented`, and `underline` variants via `cva`, without injecting
- * raw `scrui` absolute-layout classes onto flow-layout tab elements.
+ * Native SimCity `Tabs` renderer (`PaletteTab` `0xBA64B338#204051110` + `PaletteTabStrip`
+ * `0xE99FFF56#5` and `HorizontalTab` `0x14AB4FC4#242222015`) backed strictly by `.layout` / `window.scrui`.
  */
 
-import { cva } from "../utils/cva";
-import { resolveNativeTabTemplate } from "../scrui-adapter";
-import { attachGameDrawable } from "./drawable";
 import { renderGameLayoutNode } from "./scrui-layout";
 
-export type TabBarVariant = "palette" | "rounded" | "segmented" | "underline";
-
-export const tabsVariants = cva("simoder-tabs", {
-    variants: {
-        variant: {
-            palette: "simoder-tabs-palette",
-            rounded: "simoder-tabs-rounded",
-            segmented: "simoder-tabs-segmented",
-            underline: "simoder-tabs-underline",
-        },
-    },
-    defaultVariants: {
-        variant: "palette",
-    },
-});
-
-function resolveTabVariant(node: any): TabBarVariant {
-    const tone = node && typeof node.tone === "string" ? node.tone : "";
-    const cls = node && typeof node.className === "string" ? node.className : "";
-    const combined = tone + " " + cls;
-    if (combined.indexOf("rounded") !== -1) {
-        return "rounded";
+function findInstance(tree: any, id: string): any {
+    if (!tree || typeof tree !== "object") {
+        return null;
     }
-    if (combined.indexOf("segmented") !== -1) {
-        return "segmented";
+    if (String(tree.instanceID) === id) {
+        return tree;
     }
-    if (combined.indexOf("underline") !== -1) {
-        return "underline";
+    const nested = tree.children || [];
+    for (let i = 0; i < nested.length; i += 1) {
+        const found = findInstance(nested[i], id);
+        if (found) {
+            return found;
+        }
     }
-    return "palette";
-}
-
-function tabStatesForVariant(variant: TabBarVariant): string[] {
-    if (variant === "rounded") {
-        return [
-            "Tab_Normal textNavBarHeaderBold",
-            "Tab_Over textNavBarHeaderBold",
-            "Tab_On2 Head_12_Cr_Vmid_UC",
-            "Tab_Normal textNavBarHeaderBold",
-            "Tab_On2 Head_12_Cr_Vmid_UC",
-            "Tab_On2 Head_12_Cr_Vmid_UC",
-            "Tab_On2 Head_12_Cr_Vmid_UC",
-            "Tab_Normal textNavBarHeaderBold",
-        ];
-    }
-    if (variant === "segmented") {
-        return [
-            "textNavBarHeaderBold",
-            "Tab_Btm_Over_Rounded textNavBarHeaderBold",
-            "Tab_Btm_On_Rounded Head_12_Cr_Vmid_UC",
-            "Tab_Btm_Off_Rounded textNavBarHeaderBold",
-            "Tab_Btm_On_Rounded Head_12_Cr_Vmid_UC",
-            "Tab_Btm_On_Over_Rounded Head_12_Cr_Vmid_UC",
-            "Tab_Btm_On_Rounded Head_12_Cr_Vmid_UC",
-            "Tab_Btm_Off_Rounded textNavBarHeaderBold",
-        ];
-    }
-    if (variant === "underline") {
-        return [
-            "textNavBarHeaderBold",
-            "textNavBarHeaderBold",
-            "textNavBarHeaderBold",
-            "textNavBarHeaderBold",
-            "textNavBarHeaderBold",
-            "textNavBarHeaderBold",
-            "textNavBarHeaderBold",
-            "textNavBarHeaderBold",
-        ];
-    }
-    return [
-        "Tab_Btm_Normal_Rounded textNavBarHeaderBold",
-        "Tab_Btm_Over_Rounded textNavBarHeaderBold",
-        "Tab_Btm_On_Rounded Head_12_Cr_Vmid_UC",
-        "Tab_Btm_Off_Rounded textNavBarHeaderBold",
-        "Tab_Btm_On_Rounded Head_12_Cr_Vmid_UC",
-        "Tab_Btm_On_Over_Rounded Head_12_Cr_Vmid_UC",
-        "Tab_Btm_On_Rounded Head_12_Cr_Vmid_UC",
-        "Tab_Btm_Off_Rounded textNavBarHeaderBold",
-    ];
-}
-
-function tabButtonClass(_variant: TabBarVariant, isActive: boolean): string {
-    return "simoder-tab-btn cButton " + (isActive ? "cButtonSelectedNormal simoder-tab-btn-active" : "cButtonNormal");
+    return null;
 }
 
 export function renderNativeTabsNode(
@@ -102,28 +30,65 @@ export function renderNativeTabsNode(
     renderChild: (childNode: any) => HTMLElement,
     pushEvent: (host: any, patchId: string, action: string, targetId?: string | null, value?: string | null) => void
 ): HTMLElement {
-    const variant = resolveTabVariant(node);
     const el = doc.createElement("div");
-    el.className = tabsVariants({ variant });
+    el.className = "simoder-tabs";
 
     const tabBar = doc.createElement("div");
-    if (node && node.source) {
-        tabBar.className = "simoder-tab-bar";
-        tabBar.setAttribute("role", "tablist");
-    } else if (variant === "palette") {
-        tabBar.className = "simoder-tab-bar simoder-tab-bar-palette Palette_tab";
-    } else if (variant === "underline") {
-        tabBar.className = "simoder-tab-bar simoder-tab-bar-underline";
-    } else if (variant === "segmented") {
-        tabBar.className = "simoder-tab-bar simoder-tab-bar-segmented Palette_tab";
-    } else {
-        tabBar.className = "simoder-tab-bar simoder-tab-bar-rounded";
-    }
+    tabBar.className = "simoder-tab-bar";
+    tabBar.setAttribute("role", "tablist");
+    let tabItems = tabBar;
 
     const tabBody = doc.createElement("div");
     tabBody.className = "simoder-tab-body";
 
-    const tabs = (node && node.children) || [];
+    const children = (node && node.children) || [];
+    const tabs: any[] = [];
+    let background: any = null;
+    for (let i = 0; i < children.length; i += 1) {
+        if (children[i] && children[i].kind === "game_layout" && children[i].id === "__simoder_tab_background") {
+            background = children[i];
+        } else {
+            tabs.push(children[i]);
+        }
+    }
+
+    const tabSource = (node && node.source) || "0xBA64B338#204051110";
+
+    if (background && host && host.gameLayouts && host.gameLayouts[background.value]) {
+        const original = findInstance(host.gameLayouts[background.value], String(background.label));
+        if (original) {
+            const decor = renderGameLayoutNode(
+                host,
+                doc,
+                patchId,
+                { value: background.value, tone: "native", nativeDecor: true, __nativeRawTree: original },
+                pushEvent
+            );
+            tabBar.style.position = "relative";
+            decor.style.position = "absolute";
+            decor.style.left = "0";
+            decor.style.top = "0";
+            decor.style.height = "100%";
+            decor.style.pointerEvents = "none";
+            decor.style.overflow = "hidden";
+            decor.style.borderRadius = "14px";
+            (decor.style as any).webkitBorderRadius = "14px";
+            decor.style.opacity = "0.35";
+            const backgroundControl = (decor as any).__nativeControl;
+            if (backgroundControl) {
+                backgroundControl.__simoderFillHeight = true;
+                backgroundControl.mRootElement.style.webkitBorderRadius = "14px";
+                backgroundControl.mRootElement.style.overflow = "hidden";
+            }
+            tabBar.appendChild(decor);
+            tabBar.style.padding = "3px 0";
+            tabItems = doc.createElement("div");
+            tabItems.style.position = "relative";
+            tabItems.style.margin = "0 6px";
+            tabBar.appendChild(tabItems);
+        }
+    }
+
     const activeId = (node && node.value) || (tabs[0] && tabs[0].id) || "";
     let activeTab = tabs[0] || null;
     for (let i = 0; i < tabs.length; i += 1) {
@@ -132,60 +97,33 @@ export function renderNativeTabsNode(
         }
     }
 
-    const tabTpl = !(node && node.source) && variant === "palette" ? resolveNativeTabTemplate(host, doc) : null;
-    const tabStates = tabStatesForVariant(variant);
-
     for (let i = 0; i < tabs.length; i += 1) {
         const tn = tabs[i];
         if (!tn) {
             continue;
         }
         const isActive = tn === activeTab;
-        if (node && node.source) {
-            const nativeTab = renderGameLayoutNode(host, doc, patchId, {
-                value: node.source, tone: "native", nativeTab: true, tabCount: tabs.length,
-                selected: isActive, id: tn.id, label: tn.label || tn.id || ("Tab " + (i + 1)), badge: tn.badge,
+        const nativeTab = renderGameLayoutNode(
+            host,
+            doc,
+            patchId,
+            {
+                value: tabSource,
+                tone: "native",
+                nativeTab: true,
+                height: 28,
+                tabCount: tabs.length,
+                selected: isActive,
+                id: tn.id,
+                label: tn.label || tn.id || ("Tab " + (i + 1)),
+                badge: tn.badge,
                 action: (node && node.action) || tn.action || "switch_tab",
-            }, function (eventHost, eventPatch, eventAction, targetId) {
-                pushEvent(eventHost, eventPatch, eventAction, targetId, targetId);
-            });
-            tabBar.appendChild(nativeTab);
-            continue;
-        }
-        const tBtn = doc.createElement("button") as HTMLButtonElement;
-        tBtn.type = "button";
-        tBtn.className = tabButtonClass(variant, isActive);
-        if (i === 0 && variant === "segmented") {
-            tBtn.className += " simoder-tab-seg-first";
-        }
-        if (i === tabs.length - 1 && variant === "segmented") {
-            tBtn.className += " simoder-tab-seg-last";
-        }
-
-        const lblSpan = doc.createElement("span");
-        lblSpan.className = "simoder-tab-label";
-        lblSpan.textContent = tn.label || tn.id || ("Tab " + (i + 1));
-        tBtn.appendChild(lblSpan);
-
-        if (tn.badge) {
-            const badgeEl = doc.createElement("span");
-            badgeEl.className = "simoder-badge simoder-tab-badge";
-            badgeEl.textContent = String(tn.badge);
-            tBtn.appendChild(badgeEl);
-        }
-
-        attachGameDrawable(doc, tBtn, {
-            kind: "css",
-            states: tabStates,
-            selected: isActive,
-            host: host,
-            audio: tabTpl ? { on: tabTpl.audioOn, off: tabTpl.audioOff, down: tabTpl.audioDown, up: tabTpl.audioUp } : null,
-            onActivate: function () {
-                pushEvent(host, patchId, (node && node.action) || tn.action || "switch_tab", tn.id, tn.id);
             },
-        });
-
-        tabBar.appendChild(tBtn);
+            function (eventHost, eventPatch, eventAction, targetId) {
+                pushEvent(eventHost, eventPatch, eventAction, targetId, targetId);
+            }
+        );
+        tabItems.appendChild(nativeTab);
     }
 
     el.appendChild(tabBar);

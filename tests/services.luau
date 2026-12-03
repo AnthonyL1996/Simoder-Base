@@ -8,6 +8,7 @@ local UiManager = require("./services/ui-manager")
 local ModsUi = require("./services/mods-ui")
 local UiKit = require("./lib/ui-kit")
 local Facade = require("./lib/facade")
+local ModInterfaces = require("./services/mod-interfaces")
 
 return {
     --[[ @summary Verify forwarding, frozen metadata, filtered callbacks, retirement and no fabricated capabilities. ]]
@@ -296,6 +297,8 @@ return {
         assert(committedPatches[1].node.children[4].source == UiKit.GameUi.Common.TextInput and committedPatches[1].node.children[4].value == "search")
         assert(committedPatches[1].node.children[5].source == UiKit.GameUi.Common.StandardButton and committedPatches[1].node.children[5].value == "Ctrl+G")
         assert(committedPatches[1].node.children[6].source == UiKit.GameUi.Common.HorizontalTab and committedPatches[1].node.children[6].value == "mods")
+        local paletteTabs = UiKit.Tabs({ source = UiKit.GameUi.Common.PaletteTab, background = UiKit.GameUi.Common.PaletteTabStrip, tabs = { UiKit.Tab({ id = "mods", label = "Mods" }) } })
+        assert(paletteTabs.children[2].kind == "game_layout" and paletteTabs.children[2].value == UiKit.GameUi.Common.PaletteTabStrip.source and paletteTabs.children[2].label == "5")
 
         -- Reject unsafe characters in className
         assert(not pcall(uiMgr.registerPatch, {
@@ -333,6 +336,56 @@ return {
         local paletteTabs = UiKit.Tabs({ id = "t_pal", variant = UiKit.TabVariants.Segmented, tabs = { UiKit.Tab({ id = "a", label = "A" }) } })
         assert(string.find(paletteTabs.className or "", "simoder%-tabs%-segmented", 1) ~= nil)
         modsUi.stop()
+
+        -- Verify ModInterfaces.isInstalled / isEnabled and UiKit.Custom.* validation
+        local ifaceBroker = ModInterfaces.create({
+            mods = {
+                list = function()
+                    return {
+                        authoringMods = {
+                            { id = "simoder.ui_gallery", state = "active" },
+                            { id = "disabled.mod", state = "disabled" },
+                        },
+                        nativeMods = {},
+                        devUiMods = {},
+                    }
+                end,
+            },
+        })
+        local probe = ifaceBroker.forMod("simoder.base", "Simoder Base", 1)
+        assert(probe.isInstalled("simoder.ui_gallery") == true)
+        assert(probe.isEnabled("simoder.ui_gallery") == true)
+        assert(probe.isInstalled("disabled.mod") == true)
+        assert(probe.isEnabled("disabled.mod") == false)
+        assert(probe.isInstalled("missing.mod") == false)
+        assert(probe.isEnabled("missing.mod") == false)
+        ifaceBroker.stop()
+
+        assert(UiKit.Custom ~= nil, "UiKit.Custom namespace must be attached")
+        uiMgr.registerPatch({
+            patchId = "custom_suite_check",
+            ownerModId = "demo.mod",
+            ownerGeneration = 1,
+            view = "app.window",
+            slot = "window.root",
+            op = "append",
+            node = UiKit.Custom.LauncherShell({
+                id = "shell",
+                appBar = UiKit.Custom.AppBar({ id = "bar", title = "Check", minimizable = true, maximizable = true, closable = true }),
+                children = {
+                    UiKit.Custom.TreeTable({
+                        id = "tt",
+                        columns = { { key = "name", label = "Name" } },
+                        rows = { UiKit.Custom.TreeTableRow({ id = "r1", label = "Row 1", cells = { "Custom" } }) },
+                    }),
+                    UiKit.Custom.Accordion({
+                        id = "acc",
+                        items = { UiKit.Custom.AccordionItem({ id = "a1", label = "Section 1" }) },
+                    }),
+                },
+            }),
+        })
+        uiMgr.removePatch("demo.mod", "custom_suite_check")
         uiMgr.stop()
     end,
 }

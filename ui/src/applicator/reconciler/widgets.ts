@@ -1,38 +1,32 @@
 /**
- * Declarative widget DOM renderer for `Simoder-Base` (strict ES5 compatible, no raw HTML).
+ * Declarative widget DOM renderer for `Simoder-Base` (strict ES5 compatible, no raw HTML,
+ * zero custom imitations — every control delegates to genuine SimCity `.layout` / `scrui`).
  */
 
-import { cva } from "../utils/cva";
-import { createNativeCloseButton, createNativeIconButton, playNativeSound } from "../scrui-adapter";
+import { createNativeCloseButton, createNativeIconButton } from "../scrui-adapter";
 import { attachGameDrawable } from "./drawable";
-import { createNativePillButton } from "./pill-button";
+import {
+    renderNativeCheckboxNode,
+    renderNativeDropdownNode,
+    renderNativeProgressNode,
+    renderNativeSliderNode,
+} from "./scrui-forms";
 import { renderGameLayoutNode } from "./scrui-layout";
-import { renderNativeTabsNode } from "./tabs";
+import { renderTreeFolderNode, renderTreeItemNode } from "./scrui-tree";
 import { renderPreviewStageNode, renderSplitViewNode } from "./split-stage";
+import { renderNativeTabsNode } from "./tabs";
+import {
+    renderCustomKeybindNode,
+    renderCustomNotificationIndicatorNode,
+    renderCustomRoundButtonNode,
+    renderCustomWidgetNode,
+} from "../custom/index";
+import type { PatchEventWriter } from "../patch-events";
 
-const progressFillVariants = cva("simoder-progress-fill", {
-    variants: {
-        tone: {
-            primary: "Progress_Green",
-            info: "Tab_Btm_Blue_Rounded",
-            warning: "Progress_Orange",
-            danger: "Progress_Red",
-        },
-    },
-    defaultVariants: { tone: "primary" },
-});
-
-function pushEvent(host: any, patchId: string, action: string, targetId?: string | null, value?: string | null): void {
-    if (!action || (host.events && host.events.length >= 64)) {
-        return;
-    }
-    host.events.push({
-        patchId: String(patchId),
-        action: String(action || "click"),
-        targetId: targetId ? String(targetId) : null,
-        value: value === undefined || value === null ? null : String(value),
-    });
-}
+const DEFAULT_STANDARD_BUTTON = "0x17A4BA99#241725112";
+const DEFAULT_CONFIRM_BUTTON = "0x0BDF6A39#250014816";
+const DEFAULT_DANGER_BUTTON = "0x0BDF6A39#250014817";
+const DEFAULT_TEXT_INPUT = "0x3C432A3C#226152775";
 
 function appendSafeClassName(el: HTMLElement, rawClassName?: string | null): void {
     if (!el || typeof rawClassName !== "string" || !rawClassName) {
@@ -41,6 +35,39 @@ function appendSafeClassName(el: HTMLElement, rawClassName?: string | null): voi
     const safe = rawClassName.replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 256).replace(/^\s+|\s+$/g, "");
     if (safe) {
         el.className = (el.className ? el.className + " " : "") + safe;
+    }
+}
+
+function toCssProperty(prop: string): string {
+    return String(prop || "").replace(/([A-Z])/g, function (_m: string, ch: string) {
+        return "-" + ch.toLowerCase();
+    });
+}
+
+function applySafeStyle(el: HTMLElement, rawStyle: any): void {
+    if (!el || !el.style || !rawStyle || typeof rawStyle !== "object") {
+        return;
+    }
+    const keys = Object.keys(rawStyle);
+    for (let i = 0; i < keys.length && i < 32; i += 1) {
+        const key = keys[i];
+        if (!/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(key)) {
+            continue;
+        }
+        const val = rawStyle[key];
+        if (val === undefined || val === null) {
+            continue;
+        }
+        const str = typeof val === "number" ? String(val) + "px" : String(val);
+        if (!str || str.length > 128 || /[;{}<>]/.test(str) || /url\(|expression\(|javascript:|@import/i.test(str)) {
+            continue;
+        }
+        const cssProp = toCssProperty(key);
+        if (typeof (el.style as any).setProperty === "function") {
+            (el.style as any).setProperty(cssProp, str, "");
+        } else {
+            (el.style as any)[key] = str;
+        }
     }
 }
 
@@ -60,14 +87,63 @@ function isIconButtonNode(kind: string, node: any): boolean {
     return false;
 }
 
-export function renderDeclarativeNode(host: any, doc: Document, patchId: string, node: any): HTMLElement {
+function resolveButtonSource(node: any): string {
+    if (node && typeof node.source === "string" && node.source.length > 0) {
+        return node.source;
+    }
+    if (node && typeof node.value === "string" && node.value.length > 0) {
+        return node.value;
+    }
+    const tone = node && typeof node.tone === "string" ? node.tone : "";
+    if (tone === "danger") {
+        return DEFAULT_DANGER_BUTTON;
+    }
+    if (tone === "primary" || tone === "confirm") {
+        return DEFAULT_CONFIRM_BUTTON;
+    }
+    return DEFAULT_STANDARD_BUTTON;
+}
+
+/** @summary Render a node with the event writer captured by its owning patch. */
+export function renderDeclarativeNode(host: any, doc: Document, patchId: string, node: any, pushEvent: PatchEventWriter): HTMLElement {
     const kind = (node && node.kind) || "panel";
     let el: HTMLElement;
     let childHost: HTMLElement | null = null;
     let footerHost: HTMLElement | null = null;
     let skipDefaultChildren = false;
 
-    if (isIconButtonNode(kind, node)) {
+    const customMatch = renderCustomWidgetNode(host, doc, patchId, node, function (childNode: any) {
+        return renderDeclarativeNode(host, doc, patchId, childNode, pushEvent);
+    }, pushEvent);
+
+    if (customMatch) {
+        el = customMatch.el;
+        skipDefaultChildren = customMatch.skipDefaultChildren;
+    } else if (kind === "panel" && node && node.tone === "tree_folder") {
+        skipDefaultChildren = true;
+        el = renderTreeFolderNode(
+            host,
+            doc,
+            patchId,
+            node,
+            function (childNode: any) {
+                return renderDeclarativeNode(host, doc, patchId, childNode, pushEvent);
+            },
+            pushEvent
+        );
+    } else if (kind === "panel" && node && node.tone === "tree_item") {
+        skipDefaultChildren = true;
+        el = renderTreeItemNode(
+            host,
+            doc,
+            patchId,
+            node,
+            function (childNode: any) {
+                return renderDeclarativeNode(host, doc, patchId, childNode, pushEvent);
+            },
+            pushEvent
+        );
+    } else if (isIconButtonNode(kind, node)) {
         const tone = String(node.tone || "");
         const inferredVariant =
             node.variant ||
@@ -79,19 +155,25 @@ export function renderDeclarativeNode(host: any, doc: Document, patchId: string,
         const inferredPlacement =
             node.placement ||
             (tone === "icon" || tone === "minimize" || tone === "close" ? "top-right" : undefined);
-        el = createNativeIconButton(host, doc, {
-            variant: inferredVariant,
-            icon: node.icon || null,
-            shape: node.shape,
-            size: node.size,
-            placement: inferredPlacement,
-            disabled: node.disabled === true,
-            tooltip: node.tooltip || null,
-            className: node.className || null,
-            onActivate: function () {
-                pushEvent(host, patchId, node.action || "click", node.id || "icon_btn", null);
-            },
-        });
+        if (inferredVariant === "custom") {
+            el = renderCustomRoundButtonNode(host, doc, patchId, node, function (childNode: any) {
+                return renderDeclarativeNode(host, doc, patchId, childNode, pushEvent);
+            }, pushEvent);
+        } else {
+            el = createNativeIconButton(host, doc, {
+                variant: inferredVariant,
+                icon: node.icon || null,
+                shape: node.shape,
+                size: node.size,
+                placement: inferredPlacement,
+                disabled: node.disabled === true,
+                tooltip: node.tooltip || null,
+                className: node.className || null,
+                onActivate: function () {
+                    pushEvent(host, patchId, node.action || "click", node.id || "icon_btn", null);
+                },
+            });
+        }
     } else if (kind === "button" && (node.tone === "close" || node.tone === "close-inline")) {
         el = createNativeCloseButton(host, doc, {
             inline: node.tone === "close-inline",
@@ -102,22 +184,36 @@ export function renderDeclarativeNode(host: any, doc: Document, patchId: string,
                 pushEvent(host, patchId, node.action || "close", node.id || "close_btn", null);
             },
         });
-    } else if (kind === "button" || kind === "toggle" || kind === "toolbar_button") {
-        el = createNativePillButton(host, doc, {
-            id: node.id,
-            label: node.label,
-            badge: node.badge,
-            tone: node.tone,
-            tooltip: node.tooltip,
-            disabled: node.disabled === true,
-            isToggle: kind === "toggle",
-            checked: node.checked === true,
-            drawable: node.drawable || null,
-            onActivate: function () {
-                const payload = kind === "toggle" ? String(!node.checked) : null;
-                pushEvent(host, patchId, node.action || "click", node.id, payload);
+    } else if (kind === "button" || kind === "toolbar_button") {
+        el = renderGameLayoutNode(
+            host,
+            doc,
+            patchId,
+            {
+                value: resolveButtonSource(node),
+                tone: "native",
+                id: node.id,
+                label: node.label,
+                badge: node.badge,
+                action: node.action || "click",
+                tooltip: node.tooltip,
+                disabled: node.disabled === true,
+                width: node.width,
+                height: node.height,
+                anchor: node.anchor,
+                copyText: node.text,
+                className: node.className,
             },
-        });
+            pushEvent
+        );
+    } else if (kind === "toggle" || kind === "checkbox") {
+        el = renderNativeCheckboxNode(host, doc, patchId, node, pushEvent);
+    } else if (kind === "select") {
+        el = renderNativeDropdownNode(host, doc, patchId, node, pushEvent);
+    } else if (kind === "slider") {
+        el = renderNativeSliderNode(host, doc, patchId, node, pushEvent);
+    } else if (kind === "progress") {
+        el = renderNativeProgressNode(host, doc, node);
     } else if (kind === "input") {
         el = doc.createElement("div");
         el.className = "simoder-field";
@@ -127,113 +223,101 @@ export function renderDeclarativeNode(host: any, doc: Document, patchId: string,
             lbl.textContent = node.label;
             el.appendChild(lbl);
         }
-        const nativeInput: any = node.source ? renderGameLayoutNode(host, doc, patchId, {
-            value: node.source, tone: "native", nativeInput: true, disabled: node.disabled, id: node.id,
-        }, pushEvent) : null;
+        const inputSource = node.source || DEFAULT_TEXT_INPUT;
+        const nativeInput: any = renderGameLayoutNode(
+            host,
+            doc,
+            patchId,
+            {
+                value: inputSource,
+                tone: "native",
+                nativeInput: true,
+                disabled: node.disabled,
+                id: node.id,
+                width: node.width,
+                height: node.height,
+            },
+            pushEvent
+        );
         const nativeControl = nativeInput && nativeInput.__nativeControl;
-        const inp: HTMLInputElement = nativeControl && nativeControl.mTextElement || doc.createElement("input");
-        if (!nativeInput) { inp.type = "text"; inp.className = "simoder-input textInputPadded textTextFieldInput"; }
-        if (nativeControl && typeof nativeControl.SetMaxLength === "function") { nativeControl.SetMaxLength(1024); }
-        inp.disabled = node.disabled === true;
-        inp.value = node.value || "";
-        if (node.placeholder) { inp.placeholder = node.placeholder; }
-        let inputTimer: any = null;
-        inp.oninput = function () {
-            if (typeof setTimeout !== "function") { return; }
-            if (inputTimer && typeof clearTimeout === "function") { clearTimeout(inputTimer); }
-            inputTimer = setTimeout(function () {
+        const inp: HTMLInputElement | null = (nativeControl && nativeControl.mTextElement) || null;
+        if (inp) {
+            if (typeof nativeControl.SetMaxLength === "function") {
+                nativeControl.SetMaxLength(1024);
+            }
+            inp.disabled = node.disabled === true;
+            inp.value = node.value || "";
+            if (node.placeholder) {
+                inp.placeholder = node.placeholder;
+            }
+            let inputTimer: any = null;
+            inp.oninput = function () {
+                if (typeof setTimeout !== "function") { return; }
+                if (inputTimer && typeof clearTimeout === "function") { clearTimeout(inputTimer); }
+                inputTimer = setTimeout(function () {
+                    pushEvent(host, patchId, node.action || "change", node.id, inp.value);
+                }, 120);
+            };
+            const nativeChange = inp.onchange;
+            inp.onchange = function (event: any) {
+                if (nativeChange) { nativeChange.call(inp, event); }
+                if (inputTimer && typeof clearTimeout === "function") { clearTimeout(inputTimer); inputTimer = null; }
                 pushEvent(host, patchId, node.action || "change", node.id, inp.value);
-            }, 120);
-        };
-        const nativeChange = inp.onchange;
-        inp.onchange = function (event: any) {
-            if (nativeChange) { nativeChange.call(inp, event); }
-            if (inputTimer && typeof clearTimeout === "function") { clearTimeout(inputTimer); inputTimer = null; }
-            pushEvent(host, patchId, node.action || "change", node.id, inp.value);
-        };
-        el.appendChild(nativeInput || inp);
-    } else if (kind === "select") {
-        el = doc.createElement("div");
-        el.className = "simoder-field";
-        const sel = doc.createElement("select");
-        sel.className = "simoder-select textInputPadded textTextFieldInput";
-        const opts = node.options || [];
-        for (let i = 0; i < opts.length; i += 1) {
-            const optEl = doc.createElement("option");
-            optEl.value = opts[i].value || "";
-            optEl.textContent = opts[i].label || opts[i].value || "";
-            sel.appendChild(optEl);
+            };
         }
-        if (node.value !== undefined && node.value !== null) { sel.value = String(node.value); }
-        sel.onchange = function () { pushEvent(host, patchId, node.action || "change", node.id, sel.value); };
-        el.appendChild(sel);
-    } else if (kind === "slider") {
-        const sMin = typeof node.min === "number" ? node.min : 0;
-        const sMax = typeof node.max === "number" ? node.max : 100;
-        const sVal = node.value !== undefined && node.value !== null ? String(node.value) : String(sMin);
-        el = doc.createElement("div");
-        el.className = "simoder-field";
-        const lbl = doc.createElement("div");
-        lbl.className = "simoder-field-label";
-        lbl.textContent = (node.label ? node.label + ": " : "") + sVal;
-        el.appendChild(lbl);
-        const rng = doc.createElement("input");
-        rng.type = "range";
-        rng.className = "simoder-slider";
-        rng.min = String(sMin);
-        rng.max = String(sMax);
-        rng.step = String(typeof node.step === "number" && node.step > 0 ? node.step : 1);
-        rng.value = sVal;
-        rng.onchange = function () {
-            lbl.textContent = (node.label ? node.label + ": " : "") + rng.value;
-            pushEvent(host, patchId, node.action || "change", node.id, rng.value);
-        };
-        el.appendChild(rng);
-    } else if (kind === "checkbox") {
-        el = doc.createElement("label");
-        el.className = "simoder-checkbox-wrap";
-        const cb = doc.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = node.checked === true;
-        cb.onchange = function () { pushEvent(host, patchId, node.action || "change", node.id, String(!!cb.checked)); };
-        el.appendChild(cb);
-        const cbTxt = doc.createElement("span");
-        cbTxt.textContent = node.label || "";
-        el.appendChild(cbTxt);
-    } else if (kind === "progress") {
-        const pMin = typeof node.min === "number" ? node.min : 0;
-        const pMax = typeof node.max === "number" && node.max > pMin ? node.max : pMin + 100;
-        let pCur = Number(node.value !== undefined && node.value !== null ? node.value : pMin);
-        if (isNaN(pCur)) { pCur = pMin; }
-        const pct = Math.max(0, Math.min(100, Math.round(((pCur - pMin) * 100) / (pMax - pMin))));
-        el = doc.createElement("div");
-        el.className = "simoder-field";
-        const lbl = doc.createElement("div");
-        lbl.className = "simoder-field-label achievementModuleTitle";
-        lbl.textContent = node.label ? node.label + " (" + pct + "%)" : pct + "%";
-        el.appendChild(lbl);
-        const track = doc.createElement("div");
-        track.className = "simoder-progress-track Progress_Recessed_Background";
-        const fill = doc.createElement("div");
-        fill.className = progressFillVariants({
-            tone: node.tone === "info" || node.tone === "warning" || node.tone === "danger" ? node.tone : "primary",
-        });
-        if (fill.style) { fill.style.width = pct + "%"; }
-        track.appendChild(fill);
-        el.appendChild(track);
+        el.appendChild(nativeInput);
     } else if (kind === "split_view") {
         skipDefaultChildren = true;
-        el = renderSplitViewNode(doc, node, function (childNode: any) {
-            return renderDeclarativeNode(host, doc, patchId, childNode);
+        el = renderSplitViewNode(doc, node, patchId, function (childNode: any) {
+            return renderDeclarativeNode(host, doc, patchId, childNode, pushEvent);
         });
     } else if (kind === "preview_stage") {
         skipDefaultChildren = true;
         el = renderPreviewStageNode(doc, node, function (childNode: any) {
-            return renderDeclarativeNode(host, doc, patchId, childNode);
+            return renderDeclarativeNode(host, doc, patchId, childNode, pushEvent);
         });
     } else if (kind === "game_layout") {
-        skipDefaultChildren = true;
-        el = renderGameLayoutNode(host, doc, patchId, node, pushEvent);
+        el = renderGameLayoutNode(
+            host,
+            doc,
+            patchId,
+            {
+                value: node.value,
+                tone: node.tone,
+                id: node.id,
+                label: node.label,
+                badge: node.badge,
+                action: node.action,
+                tooltip: node.tooltip,
+                disabled: node.disabled === true,
+                width: node.width,
+                height: node.height,
+                anchor: node.anchor,
+                copyText: node.text,
+                className: node.className,
+            },
+            pushEvent
+        );
+    } else if (kind === "notification_indicator") {
+        if (node.source) {
+            el = renderGameLayoutNode(
+                host,
+                doc,
+                patchId,
+                {
+                    value: node.source,
+                    tone: "native",
+                    nativeDecor: true,
+                    id: node.id,
+                    label: node.label || node.text || node.badge,
+                    width: node.width,
+                    height: node.height,
+                },
+                pushEvent
+            );
+        } else {
+            el = renderCustomNotificationIndicatorNode(doc, node);
+        }
     } else if (kind === "tabs") {
         skipDefaultChildren = true;
         el = renderNativeTabsNode(
@@ -242,91 +326,22 @@ export function renderDeclarativeNode(host: any, doc: Document, patchId: string,
             patchId,
             node,
             function (childNode: any) {
-                return renderDeclarativeNode(host, doc, patchId, childNode);
+                return renderDeclarativeNode(host, doc, patchId, childNode, pushEvent);
             },
             pushEvent
         );
     } else if (kind === "keybind") {
-        const displayChord = (node.value && String(node.value).length > 0) ? String(node.value) : (node.placeholder || "Unbound");
-        let beginCapture: () => void;
-        const native = !!node.source;
-        const btn: any = native ? renderGameLayoutNode(host, doc, patchId, {
-            value: node.source, tone: "native", label: displayChord, disabled: node.disabled, id: node.id,
-        }, function () { beginCapture(); }) : doc.createElement("button");
-        if (!native) { btn.type = "button"; btn.className = "simoder-btn simoder-keybind-btn"; }
-        if (btn.style) { btn.style.outline = "none"; }
-        if (node.tone === "danger") { btn.className += " simoder-btn-danger"; }
-        else if (node.tone === "primary") { btn.className += " simoder-btn-primary"; }
-        else if (node.tone === "warning") { btn.className += " simoder-btn-warning"; }
-        if (node.disabled === true) { btn.disabled = true; }
-        const kbSpan = doc.createElement("span");
-        kbSpan.className = "simoder-btn-label";
-        if (!native) { kbSpan.textContent = displayChord; btn.appendChild(kbSpan); }
-        /** @summary Update the actual game text control while capturing a shortcut. */
-        const setChordText = function (value: string): void {
-            if (native && btn.__nativeSetText) { btn.__nativeSetText(value); }
-            else { kbSpan.textContent = value; }
-        };
-        const keyTokenFromEvent = function (e: any): string | null {
-            const c = e ? (e.keyCode || e.which) : 0;
-            if (c >= 65 && c <= 90) { return String.fromCharCode(c); }
-            if (c >= 48 && c <= 57) { return String.fromCharCode(c); }
-            if (c >= 112 && c <= 123) { return "F" + String(c - 111); }
-            const map: { [code: number]: string } = {
-                32: "Space", 13: "Enter", 9: "Tab", 27: "Esc", 8: "Backspace",
-                46: "Delete", 45: "Insert", 36: "Home", 35: "End", 33: "PageUp",
-                34: "PageDown", 38: "Up", 40: "Down", 37: "Left", 39: "Right",
-                192: "Backquote", 189: "Minus", 187: "Equal", 219: "BracketLeft",
-                221: "BracketRight", 186: "Semicolon", 222: "Quote", 188: "Comma",
-                190: "Period", 191: "Slash", 220: "Backslash"
-            };
-            return map[c] || null;
-        };
-        beginCapture = function () {
-            if (node.disabled || host.keybindCaptureActive) { return; }
-            host.keybindCaptureActive = true;
-            setChordText("Press key...");
-            btn.className += " simoder-keybind-capturing";
-            const onKey = function (e: any) {
-                const c = e ? (e.keyCode || e.which) : 0;
-                if (c === 16 || c === 17 || c === 18 || c === 91 || c === 92) {
-                    if (e && e.preventDefault) { e.preventDefault(); }
-                    if (e && e.stopPropagation) { e.stopPropagation(); }
-                    return;
-                }
-                if (e && e.preventDefault) { e.preventDefault(); }
-                if (e && e.stopPropagation) { e.stopPropagation(); }
-                if (e && e.stopImmediatePropagation) { e.stopImmediatePropagation(); }
-                doc.removeEventListener("keydown", onKey, true);
-                host.keybindCaptureActive = false;
-                btn.className = String(btn.className || "").replace(/\s*simoder-keybind-capturing/g, "");
-                if (c === 27) {
-                    setChordText(displayChord);
-                    return;
-                }
-                if (c === 8 && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-                    setChordText(node.placeholder || "Unbound");
-                    pushEvent(host, patchId, node.action || "rebind_key", node.id, "");
-                    return;
-                }
-                const tok = keyTokenFromEvent(e);
-                if (!tok) {
-                    setChordText(displayChord);
-                    return;
-                }
-                const parts: string[] = [];
-                if (e.ctrlKey) { parts.push("Ctrl"); }
-                if (e.altKey) { parts.push("Alt"); }
-                if (e.shiftKey) { parts.push("Shift"); }
-                parts.push(tok);
-                const chord = parts.join("+");
-                setChordText(chord);
-                pushEvent(host, patchId, node.action || "rebind_key", node.id, chord);
-            };
-            doc.addEventListener("keydown", onKey, true);
-        };
-        if (!native) { btn.onclick = beginCapture; }
-        el = btn;
+        skipDefaultChildren = true;
+        el = renderCustomKeybindNode(
+            host,
+            doc,
+            patchId,
+            node,
+            function (childNode: any) {
+                return renderDeclarativeNode(host, doc, patchId, childNode, pushEvent);
+            },
+            pushEvent
+        );
     } else if (kind === "divider") {
         el = doc.createElement("div");
         el.className = "simoder-divider HUD_Palette_Divider";
@@ -335,11 +350,12 @@ export function renderDeclarativeNode(host: any, doc: Document, patchId: string,
         el.className = "simoder-badge" + (node.tone === "primary" ? " simoder-badge-ok" : (node.tone === "muted" ? " simoder-badge-muted" : ""));
         el.textContent = node.label || node.text || "";
     } else if (kind === "text") {
-        const isSelectable = node.selectable === true;
+        const isSelectable = node.selectable === true || node.tone === "code";
         el = doc.createElement("div");
         el.className = (node.tone === "muted" ? "simoder-text-muted Body_10_LT_Vmid_Grey"
             : node.tone === "title" ? "simoder-text-title achievementModuleTitle"
             : node.tone === "danger" ? "simoder-text simoder-text-danger"
+            : node.tone === "code" ? "simoder-text simoder-text-code Panel_Recessed_Background"
             : "simoder-text textPalettePanelinfoTextDark") + (isSelectable ? " simoder-text-selectable" : "");
         el.textContent = node.text || node.label || "";
     } else if (kind === "modal" || kind === "window") {
@@ -396,101 +412,172 @@ export function renderDeclarativeNode(host: any, doc: Document, patchId: string,
                 className: "simoder-minimize-btn",
                 tooltip: "Minimize",
                 onActivate: function () {
-                    if (isWindow && targetBody && targetBody.style) {
-                        targetBody.style.display = targetBody.style.display === "none" ? "" : "none";
+                    if (targetBody && targetBody.style) {
+                        const isHidden = targetBody.style.display === "none";
+                        targetBody.style.display = isHidden ? "block" : "none";
                     }
-                    pushEvent(host, patchId, "minimize", node.id || "window_minimize", null);
+                    pushEvent(host, patchId, "window_minimize", node.id || "window", null);
                 },
             });
             hdrBar.appendChild(minEl);
         }
-    } else if (kind === "row" && node.tone === "pagination-dots") {
-        el = doc.createElement("div");
-        el.className = "simoder-pagination-dots";
-        const opts = node.options || [];
-        const activeVal = node.value !== undefined && node.value !== null ? String(node.value) : "0";
-        if (opts.length > 0 && (!node.children || node.children.length === 0)) {
-            skipDefaultChildren = true;
-            for (let di = 0; di < opts.length; di += 1) {
-                const dotOpt = opts[di];
-                const dotVal = dotOpt && dotOpt.value !== undefined ? String(dotOpt.value) : String(di);
-                const dotBtn = doc.createElement("button");
-                dotBtn.type = "button";
-                dotBtn.className = "simoder-dot-btn" + (dotVal === activeVal ? " simoder-dot-btn-active" : "");
-                if (dotOpt && dotOpt.label && dotBtn.setAttribute) {
-                    dotBtn.setAttribute("title", String(dotOpt.label));
-                    dotBtn.setAttribute("aria-label", String(dotOpt.label));
-                }
-                dotBtn.onmouseover = function () { playNativeSound(host, "hover"); };
-                dotBtn.onclick = (function (val: string, idx: number) {
-                    return function () {
-                        playNativeSound(host, "down");
-                        pushEvent(host, patchId, node.action || "select_slide", node.id || ("dot_" + idx), val);
-                    };
-                })(dotVal, di);
-                el.appendChild(dotBtn);
+        if (isWindow && el.style) {
+            let curX = typeof node.defaultX === "number" ? node.defaultX : 120;
+            let curY = typeof node.defaultY === "number" ? node.defaultY : 90;
+            el.style.left = curX + "px";
+            el.style.top = curY + "px";
+            if (typeof node.width === "number" && node.width > 120) {
+                el.style.width = node.width + "px";
             }
+            if (typeof node.height === "number" && node.height > 80 && childHost.style) {
+                childHost.style.maxHeight = Math.max(60, node.height - 40) + "px";
+            }
+            hdrBar.onmousedown = function (e: any) {
+                const tgt = e ? (e.target || e.srcElement) : null;
+                if (tgt && tgt.className && String(tgt.className).indexOf("simoder-close-btn") !== -1) { return; }
+                if (e && e.preventDefault) { e.preventDefault(); }
+                const startX = e ? e.clientX : 0;
+                const startY = e ? e.clientY : 0;
+                const origX = curX;
+                const origY = curY;
+                const onMove = function (me: any) {
+                    curX = Math.max(0, origX + ((me ? me.clientX : 0) - startX));
+                    curY = Math.max(0, origY + ((me ? me.clientY : 0) - startY));
+                    el.style.left = curX + "px";
+                    el.style.top = curY + "px";
+                };
+                const onUp = function () {
+                    doc.removeEventListener("mousemove", onMove, true);
+                    doc.removeEventListener("mouseup", onUp, true);
+                };
+                doc.addEventListener("mousemove", onMove, true);
+                doc.addEventListener("mouseup", onUp, true);
+            };
+        }
+        const mKids = node.children || [];
+        let hasFooter = false;
+        for (let i = 0; i < mKids.length; i += 1) {
+            if (mKids[i] && mKids[i].kind === "row" && mKids[i].tone === "footer") {
+                hasFooter = true;
+                break;
+            }
+        }
+        if (hasFooter) {
+            footerHost = doc.createElement("div");
+            footerHost.className = "simoder-modal-footer Panel_Footer";
+            el.appendChild(footerHost);
+        } else if (!isWindow) {
+            childHost.className += " simoder-modal-body-nofooter";
+        }
+    } else if (kind === "hud_dock") {
+        el = doc.createElement("div");
+        el.className = "simoder-hud-dock Palette_tab";
+    } else if (kind === "icon") {
+        const iconSpan = doc.createElement("span");
+        iconSpan.className = "simoder-icon";
+        if (node.icon && String(node.icon).indexOf("javascript:") === -1) {
+            const icImg = doc.createElement("img") as HTMLImageElement;
+            icImg.src = String(node.icon);
+            const iw = typeof node.width === "number" && node.width > 0 ? node.width : 20;
+            const ih = typeof node.height === "number" && node.height > 0 ? node.height : 20;
+            icImg.style.width = iw + "px";
+            icImg.style.height = ih + "px";
+            icImg.style.verticalAlign = "middle";
+            iconSpan.appendChild(icImg);
+        }
+        if (node.tooltip && iconSpan.setAttribute) {
+            iconSpan.setAttribute("title", String(node.tooltip));
+        }
+        el = iconSpan;
+    } else if (kind === "row") {
+        el = doc.createElement("div");
+        if (node.tone === "window-controls") {
+            el.className = "simoder-window-controls";
+        } else if (node.tone === "pagination-dots") {
+            el.className = "simoder-pagination-dots";
+            const dOpts = node.options || [];
+            const activeDotVal = node.value !== undefined && node.value !== null ? String(node.value) : "0";
+            for (let di = 0; di < dOpts.length; di += 1) {
+                const dVal = String(dOpts[di].value !== undefined ? dOpts[di].value : di);
+                const dLbl = String(dOpts[di].label || ("Slide " + (di + 1)));
+                const dBtn = doc.createElement("button") as HTMLButtonElement;
+                dBtn.type = "button";
+                dBtn.className = "simoder-dot-btn" + (dVal === activeDotVal ? " simoder-dot-btn-active" : "");
+                dBtn.setAttribute("aria-label", dLbl);
+                dBtn.setAttribute("title", dLbl);
+                (function (capturedVal: string) {
+                    dBtn.onclick = function () {
+                        pushEvent(host, patchId, node.action || "select_slide", node.id || "pagination", capturedVal);
+                    };
+                })(dVal);
+                el.appendChild(dBtn);
+            }
+        } else {
+            el.className = "simoder-row";
         }
     } else {
         el = doc.createElement("div");
-        if (kind === "row" && node.tone === "window-controls") { el.className = "simoder-window-controls"; }
-        else if (kind === "row") { el.className = "simoder-row"; }
-        else if (kind === "hud_dock") { el.className = "simoder-hud-dock Panel_Background_AllRounded"; }
-        else if (node.tone === "scroll") { el.className = "simoder-panel simoder-panel-scroll Panel_Recessed_Background"; }
-        else if (node.tone === "danger") { el.className = "simoder-panel simoder-panel-danger Critical_Red"; }
-        else { el.className = "simoder-panel BuildingRollover_Background_White"; }
-        const isSelectable = node.selectable === true;
-        const textClass = isSelectable ? " simoder-text-selectable" : "";
-        if (node.label) {
-            const hdr = doc.createElement("div");
-            hdr.className = "simoder-text-title achievementModuleTitle" + textClass;
-            hdr.textContent = node.label;
-            el.appendChild(hdr);
-        }
-        if (node.text) {
-            const bodyTxt = doc.createElement("div");
-            bodyTxt.className = "simoder-text textPalettePanelinfoTextDark" + textClass;
-            bodyTxt.textContent = node.text;
-            el.appendChild(bodyTxt);
+        if (node.tone === "scroll") {
+            el.className = "simoder-panel-scroll Panel_Recessed_Background";
+        } else {
+            el.className = "simoder-panel"
+                + (node.tone === "danger" ? " simoder-panel-danger Rollover_Recessed" : " BuildingRollover_Background_White");
         }
         if (node.drawable && node.drawable.states && node.drawable.states.length > 0) {
             attachGameDrawable(doc, el, {
                 kind: node.drawable.kind,
                 states: node.drawable.states,
                 borderWidth: node.drawable.borderWidth,
-                disabled: node.disabled === true,
-                selected: node.checked === true,
                 host: host,
             });
         }
-    }
-
-    if (node.id && el.setAttribute) {
-        el.setAttribute("data-simoder-target", String(node.id));
-    }
-    appendSafeClassName(el, node.className);
-
-    const children = skipDefaultChildren ? [] : (node.children || []);
-    for (let i = 0; i < children.length; i += 1) {
-        const ch = children[i];
-        const rendered = renderDeclarativeNode(host, doc, patchId, ch);
-        if (kind === "modal" && ch && ch.tone === "footer") {
-            if (!footerHost) {
-                footerHost = doc.createElement("div");
-                footerHost.className = "simoder-modal-footer Panel_Footer";
-                el.appendChild(footerHost);
-            }
-            footerHost.appendChild(rendered);
-        } else {
-            const mountTarget = childHost || el;
-            if (ch && ch.kind === "button" && ch.tone === "close" && mountTarget.className.indexOf("simoder-has-close-btn") === -1) {
-                mountTarget.className += " simoder-has-close-btn";
-            }
-            mountTarget.appendChild(rendered);
+        if (node.action && (node.tone === "closable" || node.closable === true)) {
+            el.className += " simoder-has-close-btn";
+            const panelClose = createNativeCloseButton(host, doc, {
+                inline: false,
+                disabled: false,
+                tooltip: node.tooltip || null,
+                onActivate: function () {
+                    pushEvent(host, patchId, node.action, node.id || "panel_close", null);
+                },
+            });
+            el.appendChild(panelClose);
+        }
+        if (node.label) {
+            const pTitle = doc.createElement("div");
+            pTitle.className = "simoder-text-title achievementModuleTitle" + (node.selectable === true ? " simoder-text-selectable" : "");
+            pTitle.textContent = node.label;
+            el.appendChild(pTitle);
+        }
+        if (node.text) {
+            const pBody = doc.createElement("div");
+            pBody.className = "simoder-text textPalettePanelinfoTextDark" + (node.selectable === true ? " simoder-text-selectable" : "");
+            pBody.textContent = node.text;
+            el.appendChild(pBody);
         }
     }
-    if (kind === "modal" && childHost && !footerHost) {
-        childHost.className += " simoder-modal-body-nofooter";
+
+    if (node && node.id && el.setAttribute) {
+        el.setAttribute("data-simoder-target", String(node.id));
+    }
+    if (node && node.className) {
+        appendSafeClassName(el, node.className);
+    }
+    if (node && node.visible === false && el.style) {
+        el.style.display = "none";
+    }
+    if (node && node.style) {
+        applySafeStyle(el, node.style);
+    }
+
+    const kids = (!skipDefaultChildren && node && node.children) || [];
+    for (let i = 0; i < kids.length; i += 1) {
+        const kNode = kids[i];
+        if ((kind === "modal" || kind === "window") && kNode && kNode.kind === "row" && kNode.tone === "footer" && footerHost) {
+            footerHost.appendChild(renderDeclarativeNode(host, doc, patchId, kNode, pushEvent));
+        } else {
+            (childHost || el).appendChild(renderDeclarativeNode(host, doc, patchId, kNode, pushEvent));
+        }
     }
     return el;
 }

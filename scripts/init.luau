@@ -51,15 +51,15 @@ exports.onEnable = function()
             end },
         { id = "mod-interfaces", dependencies = {}, critical = false,
             start = function()
-                return ModInterfaces.create()
+                return ModInterfaces.create(host)
             end, stop = stop },
         { id = "dev-tools", dependencies = {}, critical = false,
             start = function()
                 return DevTools.create()
             end, stop = stop },
-        { id = "window-manager", dependencies = {}, critical = false,
-            start = function()
-                return WindowManager.create(host)
+        { id = "window-manager", dependencies = { "ui-manager" }, critical = false,
+            start = function(dependencies)
+                return WindowManager.create(host, dependencies["ui-manager"])
             end, stop = stop },
         { id = "keybind-dispatcher", dependencies = {}, critical = false,
             start = function()
@@ -75,6 +75,27 @@ exports.onEnable = function()
                     dependencies["window-manager"],
                     dependencies["i18n"]
                 )
+            end, stop = stop },
+        { id = "gallery-catalog", dependencies = { "mod-interfaces" }, critical = false,
+            start = function(dependencies)
+                local modInterfaces = dependencies["mod-interfaces"]
+                local baseIfaces = modInterfaces.forMod("simoder.base", "Simoder Base", 1)
+                local hasCatalog = false
+                if type(host) == "table" and type(host.mods) == "table" and type(host.mods.list) == "function" then
+                    local ok, snap = pcall(host.mods.list)
+                    if ok and type(snap) == "table" then
+                        hasCatalog = (type(snap.authoringMods) == "table" and #snap.authoringMods > 0)
+                            or (type(snap.nativeMods) == "table" and #snap.nativeMods > 0)
+                            or (type(snap.devUiMods) == "table" and #snap.devUiMods > 0)
+                    end
+                end
+                if not hasCatalog or baseIfaces.isInstalled("simoder.ui_gallery") then
+                    baseIfaces.whenAvailable("simoder.ui_gallery", function(gallery)
+                        local catalog = require("./gallery/init")
+                        catalog.registerAll(gallery)
+                    end)
+                end
+                return { stop = function() end }
             end, stop = stop },
     }, { "values", "tasks", "lifecycle", "registry", "runtime-manager" })
     exports.services = table.freeze({

@@ -203,7 +203,7 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
         end
         local UiKit = setmetatable({
             Button = function(opts) return nativeButton(baseKit.Button, baseKit.GameUi.Common.StandardButton, opts) end,
-            PrimaryButton = function(opts) return nativeButton(baseKit.PrimaryButton, baseKit.GameUi.Common.ConfirmButton, opts) end,
+            PrimaryButton = function(opts) return nativeButton(baseKit.PrimaryButton, baseKit.GameUi.Common.StandardButton, opts) end,
             DangerButton = function(opts) return nativeButton(baseKit.DangerButton, baseKit.GameUi.Common.DangerButton, opts) end,
             Input = function(opts) return nativeButton(baseKit.Input, baseKit.GameUi.Common.TextInput, opts) end,
         }, { __index = baseKit })
@@ -609,7 +609,8 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
             end
             table.insert(bodyChildren, UiKit.Tabs({
                 id = "mods_tabs",
-                source = UiKit.GameUi.Common.HorizontalTab,
+                source = UiKit.GameUi.Common.PaletteTab,
+                className = "simoder-mods-tabs",
                 activeTab = activeTab,
                 action = "switch_tab",
                 tabs = tabList,

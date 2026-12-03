@@ -14,3 +14,5 @@ export const search = <Input source={GameUi.Common.TextInput} value="" action="f
 export const shortcut = <Keybind source={GameUi.Common.StandardButton} value="Ctrl+G" action="rebind" />;
 /** @summary Type-check a localized tab backed by the original game control. */
 export const tabs = <Tabs source={GameUi.Common.HorizontalTab} activeTab="mods" action="switch_tab"><Tab id="mods" label="Mods" /></Tabs>;
+/** @summary Type-check a game palette tab strip and its original category buttons. */
+export const paletteTabs = <Tabs source={GameUi.Common.PaletteTab} background={GameUi.Common.PaletteTabStrip} activeTab="mods"><Tab id="mods" label="Mods" /></Tabs>;

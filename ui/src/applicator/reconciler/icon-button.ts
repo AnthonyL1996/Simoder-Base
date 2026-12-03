@@ -1,3 +1,4 @@
+import { renderGameLayoutNode } from "./scrui-layout";
 /**
  * Reusable round/square `IconButton` & `CloseButton` renderer backed by `cva` variants,
  * live `scrui` 4-state templates (`close` / `minimize`), and native UI audio events.
@@ -8,7 +9,6 @@ import {
     NativeSoundId,
     playNativeSound,
     playSoundById,
-    resolveNativeButtonTemplate,
 } from "../scrui-adapter";
 
 export type IconButtonShape = "round" | "square";
@@ -201,25 +201,32 @@ export function createNativeIconButton(host: any, doc: Document, options: IconBu
     const placement: IconButtonPlacement = options.placement
         || (options.inline || rawCls.indexOf("simoder-close-btn-inline") !== -1 ? "inline" : "top-right");
 
-    const useNativeTpl = (variant === "close" || variant === "minimize") && (!options.icon || options.icon === variant);
-    const tpl = useNativeTpl ? resolveNativeButtonTemplate(host, doc, variant as "close" | "minimize") : null;
     const isDisabled = options.disabled === true;
+    const sizePx = size === "sm" ? 18 : (size === "lg" ? 28 : 22);
+    const variants = iconButtonVariants({ shape, size, placement, className: rawCls });
+    if (variant === "close" || variant === "minimize") {
+        const control = renderGameLayoutNode(host, doc, "", {
+            value: variant === "close" ? "0xC3969E96#245250668" : "0xC3969E96#245250678",
+            tone: "native",
+            width: sizePx,
+            height: sizePx,
+            disabled: isDisabled,
+            tooltip: options.tooltip || ICON_REGISTRY[variant].label,
+            action: "activate",
+        }, options.onActivate);
+        if (control.getAttribute("data-simoder-native-unavailable")) return control;
+        control.className = variants;
+        control.style.position = "";
+        return control;
+    }
 
     const root = doc.createElement("div");
-    const baseCls = tpl ? tpl.wrapperClassName : "cButton cButtonNormal";
     root.className = iconButtonVariants({
-        shape,
-        size,
-        placement,
-        className: [
-            baseCls,
-            !tpl ? "simoder-close-btn-fallback" : "",
-            isDisabled ? "simoder-close-btn-disabled" : "",
-            rawCls,
-        ].join(" "),
+        shape, size, placement,
+        className: "cButton cButtonNormal " + rawCls,
     });
 
-    const iconKey = options.icon || (variant === "minimize" ? "minimize" : (variant === "close" ? "close" : ""));
+    const iconKey = options.icon || "";
     const regEntry = iconKey && ICON_REGISTRY[iconKey] ? ICON_REGISTRY[iconKey] : null;
     const ariaLabel = options.tooltip || (regEntry ? regEntry.label : (iconKey || "Button"));
 
@@ -232,10 +239,9 @@ export function createNativeIconButton(host: any, doc: Document, options: IconBu
         }
     }
 
-    const sizePx = size === "sm" ? 18 : (size === "lg" ? 28 : 22);
     if (root.style) {
-        root.style.width = (tpl ? tpl.width : sizePx) + "px";
-        root.style.height = (tpl ? tpl.height : sizePx) + "px";
+        root.style.width = sizePx + "px";
+        root.style.height = sizePx + "px";
         if (shape === "round") {
             root.style.borderRadius = "9999px";
         } else {
@@ -244,25 +250,7 @@ export function createNativeIconButton(host: any, doc: Document, options: IconBu
     }
 
     let imgEl: HTMLImageElement | null = null;
-    if (tpl) {
-        imgEl = doc.createElement("img") as HTMLImageElement;
-        imgEl.className = tpl.imageClassName;
-        imgEl.src = isDisabled ? tpl.states[3] : tpl.states[0];
-        if (imgEl.setAttribute) {
-            imgEl.setAttribute("alt", "");
-            imgEl.setAttribute("draggable", "false");
-        }
-        if (imgEl.style) {
-            imgEl.style.display = "block";
-            imgEl.style.position = "absolute";
-            imgEl.style.top = "0";
-            imgEl.style.left = "0";
-            imgEl.style.width = "100%";
-            imgEl.style.height = "100%";
-            imgEl.style.pointerEvents = "none";
-        }
-        root.appendChild(imgEl);
-    } else if (options.icon && (options.icon.indexOf("/") !== -1 || options.icon.indexOf("data:") === 0)) {
+    if (options.icon && (options.icon.indexOf("/") !== -1 || options.icon.indexOf("data:") === 0)) {
         imgEl = doc.createElement("img") as HTMLImageElement;
         imgEl.className = "simoder-icon-btn-img";
         imgEl.src = options.icon;
@@ -282,12 +270,7 @@ export function createNativeIconButton(host: any, doc: Document, options: IconBu
         host,
         disabled: isDisabled,
         onActivate: options.onActivate,
-        audio: tpl ? { on: tpl.audioOn, off: tpl.audioOff, down: tpl.audioDown, up: tpl.audioUp } : null,
-        onStateChange: function (idx) {
-            if (imgEl && tpl && tpl.states[idx]) {
-                imgEl.src = tpl.states[idx];
-            }
-        },
+
     });
 }
 

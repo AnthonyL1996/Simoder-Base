@@ -4,14 +4,7 @@
  * live `EAWebKit` / `gUIManager` memory without storing game assets, styles, or code in source.
  */
 
-import {
-    NativeButtonTemplateVariant,
-    NativeCloseButtonTemplate,
-    NativeSoundId,
-    NativeTabTemplate,
-    resolveNativeButtonTemplate,
-    resolveNativeTabTemplate,
-} from "./native-templates";
+export type NativeSoundId = number | string;
 
 export interface NativeAudioIds {
     hover: NativeSoundId | null;
@@ -130,6 +123,15 @@ export function extractNativeAudioIds(host: any): NativeAudioIds {
     return ids;
 }
 
+function fnv1Lower(raw: string): number {
+    const str = String(raw || "").toLowerCase();
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i += 1) {
+        h = (((h * 0x01000193) >>> 0) ^ str.charCodeAt(i)) >>> 0;
+    }
+    return h >>> 0;
+}
+
 export function playSoundById(soundId: NativeSoundId | null): boolean {
     if (!soundId) {
         return false;
@@ -139,7 +141,14 @@ export function playSoundById(soundId: NativeSoundId | null): boolean {
         return false;
     }
     try {
-        scrui.Play2DSound(soundId);
+        let resolved: any = soundId;
+        if (typeof soundId === "string") {
+            resolved = typeof scrui.IDFromName === "function" ? scrui.IDFromName(soundId) : fnv1Lower(soundId);
+        }
+        if (!resolved || resolved === 0) {
+            return false;
+        }
+        scrui.Play2DSound(resolved);
         return true;
     } catch (_e) {
         return false;
@@ -211,13 +220,6 @@ export function installCameraInputGuard(): void {
     }
 }
 
-/**
- * Convenience wrapper for resolving the native close-button template.
- */
-export function resolveNativeCloseTemplate(host: any, doc: Document): NativeCloseButtonTemplate | null {
-    return resolveNativeButtonTemplate(host, doc, "close");
-}
-
 export function attachModalSentinel(container: HTMLElement): void {
     const mgr = getUiManager();
     (container as any).mControl = {
@@ -240,15 +242,6 @@ export function attachModalSentinel(container: HTMLElement): void {
         Private_OnLoseFocus: function () {},
     };
 }
-
-export {
-    NativeSoundId,
-    NativeCloseButtonTemplate,
-    NativeTabTemplate,
-    NativeButtonTemplateVariant,
-    resolveNativeButtonTemplate,
-    resolveNativeTabTemplate,
-};
 
 export {
     ICON_REGISTRY,

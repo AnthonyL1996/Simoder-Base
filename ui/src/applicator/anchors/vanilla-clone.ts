@@ -59,6 +59,11 @@ export function getCtrlLocalPos(ctrl: any): [number, number] {
 }
 
 export function extractTriggerLabelAndBadge(btn: HTMLElement, defaultLabel: string): { label: string; badge: string } {
+    if (btn && typeof (btn as any).__simoderTriggerLabel === "string") {
+        const directLabel = String((btn as any).__simoderTriggerLabel).replace(/^\s+|\s+$/g, "") || defaultLabel;
+        const directBadge = typeof (btn as any).__simoderTriggerBadge === "string" ? String((btn as any).__simoderTriggerBadge) : "";
+        return { label: directLabel, badge: directBadge };
+    }
     let labelText = "";
     let badgeText = "";
     for (let ci = 0; ci < btn.childNodes.length; ci += 1) {
@@ -345,7 +350,9 @@ export function bindVanillaButtonClone(clone: any, templateCtrl: any, triggerBtn
         }
     };
     clone.onclick = function () {
-        if (triggerBtn && typeof triggerBtn.onclick === "function") {
+        if (triggerBtn && typeof triggerBtn.__simoderActivate === "function") {
+            triggerBtn.__simoderActivate();
+        } else if (triggerBtn && typeof triggerBtn.onclick === "function") {
             triggerBtn.onclick();
         }
         if (clone && typeof clone.blur === "function") {

@@ -23,6 +23,7 @@ local VALID_KINDS = {
     row = true,
     text = true,
     badge = true,
+    notification_indicator = true,
     toggle = true,
     divider = true,
     input = true,
@@ -41,7 +42,55 @@ local VALID_KINDS = {
     split_view = true,
     preview_stage = true,
     game_layout = true,
+    custom_round_button = true,
+    custom_icon_button = true,
+    custom_button = true,
+    custom_window_controls = true,
+    custom_app_bar = true,
+    app_bar = true,
+    custom_combo_box = true,
+    combo_box = true,
+    custom_slider = true,
+    custom_keybind = true,
+    custom_tabs = true,
+    custom_palette_tabs = true,
+    custom_progress = true,
+    custom_progress_bar = true,
+    custom_notification_indicator = true,
+    custom_pagination_dots = true,
+    custom_carousel = true,
+    tree_table = true,
+    custom_tree_table = true,
+    tree_table_row = true,
+    accordion = true,
+    custom_accordion = true,
+    accordion_item = true,
+    launcher_shell = true,
+    app_shell = true,
 }
+
+local LEGACY_ALIAS_MAP = {
+    ["simoder:button.standard"] = "0x17A4BA99#241725112",
+    ["simoder:button.confirm"] = "0x0BDF6A39#250014816",
+    ["simoder:button.danger"] = "0x0BDF6A39#250014817",
+    ["simoder:launcher.close"] = "0xC3969E96#245250668",
+    ["simoder:launcher.minimize"] = "0xC3969E96#245250678",
+    ["simoder:input"] = "0x3C432A3C#226152775",
+    ["simoder:select"] = "Layouts/GlobalUI/SettingsDropdown.js",
+    ["simoder:checkbox"] = "Layouts/GlobalUI/SettingsCheckbox.js",
+    ["simoder:slider"] = "Layouts/GlobalUI/SettingsSlider.js",
+    ["simoder:progress"] = "Layouts/Region/ProgressBar_horizontal.js",
+    ["simoder:tabs"] = "0xBA64B338#204051110",
+    ["simoder:tree.folder"] = "0x99664CD5#240602255",
+    ["simoder:tree.item"] = "0x21B0EFBC#246360711",
+}
+
+local function resolveCanonicalLayoutRef(raw)
+    if type(raw) == "string" and LEGACY_ALIAS_MAP[raw] then
+        return LEGACY_ALIAS_MAP[raw]
+    end
+    return raw
+end
 
 local FORBIDDEN_KEYS = {
     html = true,
@@ -51,11 +100,10 @@ local FORBIDDEN_KEYS = {
     js = true,
     onclick = true,
     onClick = true,
-    style = true,
 }
 
-local MAX_NODE_DEPTH = 16
-local MAX_NODES_PER_PATCH = 1024
+local MAX_NODE_DEPTH = 32
+local MAX_NODES_PER_PATCH = 2048
 local MAX_TEXT_LEN = 4096
 local MAX_CLASS_NAME_LEN = 256
 local MAX_SELECT_OPTIONS = 128
@@ -66,6 +114,16 @@ local function sanitizeOptionalInt(value, fieldName)
     end
     if type(value) ~= "number" or math.floor(value) ~= value then
         error("UI_INVALID_INT_" .. string.upper(fieldName), 0)
+    end
+    return value
+end
+
+local function sanitizeOptionalNumber(value, fieldName)
+    if value == nil then
+        return nil
+    end
+    if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
+        error("UI_INVALID_NUMBER_" .. string.upper(fieldName), 0)
     end
     return value
 end
@@ -130,16 +188,17 @@ local function sanitizeNode(node, depth, counter)
         kind = kind,
         id = sanitizeOptionalText(node.id, "id"),
         label = sanitizeOptionalText(node.label, "label"),
+        title = sanitizeOptionalText(node.title, "title"),
         text = sanitizeOptionalText(node.text, "text"),
         badge = sanitizeOptionalText(node.badge, "badge"),
         action = sanitizeOptionalText(node.action, "action"),
         tone = sanitizeOptionalText(node.tone, "tone"),
-        value = sanitizeOptionalText(node.value, "value"),
+        value = resolveCanonicalLayoutRef(sanitizeOptionalText(node.value, "value")),
         placeholder = sanitizeOptionalText(node.placeholder, "placeholder"),
-        source = sanitizeOptionalText(node.source, "source"),
-        min = sanitizeOptionalInt(node.min, "min"),
-        max = sanitizeOptionalInt(node.max, "max"),
-        step = sanitizeOptionalInt(node.step, "step"),
+        source = resolveCanonicalLayoutRef(sanitizeOptionalText(node.source, "source")),
+        min = sanitizeOptionalNumber(node.min, "min"),
+        max = sanitizeOptionalNumber(node.max, "max"),
+        step = sanitizeOptionalNumber(node.step, "step"),
         className = sanitizeOptionalClassName(node.className),
         tooltip = sanitizeOptionalText(node.tooltip, "tooltip"),
         icon = sanitizeOptionalText(node.icon, "icon"),
@@ -147,13 +206,45 @@ local function sanitizeNode(node, depth, counter)
         shape = sanitizeOptionalText(node.shape, "shape"),
         size = sanitizeOptionalText(node.size, "size"),
         placement = sanitizeOptionalText(node.placement, "placement"),
+        dragTarget = sanitizeOptionalText(node.dragTarget, "drag_target"),
+        titleId = sanitizeOptionalText(node.titleId, "title_id"),
+        selectedId = sanitizeOptionalText(node.selectedId, "selected_id"),
+        expandAction = sanitizeOptionalText(node.expandAction, "expand_action"),
+        minimizeId = sanitizeOptionalText(node.minimizeId, "minimize_id"),
+        minimizeAction = sanitizeOptionalText(node.minimizeAction, "minimize_action"),
+        minimizeTooltip = sanitizeOptionalText(node.minimizeTooltip, "minimize_tooltip"),
+        maximizeId = sanitizeOptionalText(node.maximizeId, "maximize_id"),
+        maximizeAction = sanitizeOptionalText(node.maximizeAction, "maximize_action"),
+        maximizeTooltip = sanitizeOptionalText(node.maximizeTooltip, "maximize_tooltip"),
+        restoreTooltip = sanitizeOptionalText(node.restoreTooltip, "restore_tooltip"),
+        closeId = sanitizeOptionalText(node.closeId, "close_id"),
+        closeAction = sanitizeOptionalText(node.closeAction, "close_action"),
+        closeTooltip = sanitizeOptionalText(node.closeTooltip, "close_tooltip"),
+        dotsId = sanitizeOptionalText(node.dotsId, "dots_id"),
         closable = sanitizeOptionalBool(node.closable, "closable"),
         minimizable = sanitizeOptionalBool(node.minimizable, "minimizable"),
+        maximizable = sanitizeOptionalBool(node.maximizable, "maximizable"),
+        maximized = sanitizeOptionalBool(node.maximized, "maximized"),
+        nativeMaximize = sanitizeOptionalBool(node.nativeMaximize, "native_maximize"),
+        inline = sanitizeOptionalBool(node.inline, "inline"),
+        selected = sanitizeOptionalBool(node.selected, "selected"),
+        active = sanitizeOptionalBool(node.active, "active"),
+        expanded = sanitizeOptionalBool(node.expanded, "expanded"),
+        defaultExpanded = sanitizeOptionalBool(node.defaultExpanded, "default_expanded"),
+        expandable = sanitizeOptionalBool(node.expandable, "expandable"),
+        multiple = sanitizeOptionalBool(node.multiple, "multiple"),
+        showHeader = sanitizeOptionalBool(node.showHeader, "show_header"),
         defaultX = sanitizeOptionalInt(node.defaultX, "default_x"),
         defaultY = sanitizeOptionalInt(node.defaultY, "default_y"),
         width = sanitizeOptionalInt(node.width, "width"),
         height = sanitizeOptionalInt(node.height, "height"),
+        buttonSize = sanitizeOptionalInt(node.buttonSize, "button_size"),
+        dotSize = sanitizeOptionalInt(node.dotSize, "dot_size"),
+        activeIndex = sanitizeOptionalInt(node.activeIndex, "active_index"),
+        maxHeight = sanitizeOptionalInt(node.maxHeight, "max_height"),
+        count = sanitizeOptionalInt(node.count, "count"),
         visible = sanitizeOptionalBool(node.visible, "visible"),
+        selectable = sanitizeOptionalBool(node.selectable, "selectable"),
         disabled = node.disabled == true,
         options = {},
         children = {},
@@ -167,6 +258,33 @@ local function sanitizeNode(node, depth, counter)
             error("UI_INVALID_ANCHOR", 0)
         end
         clean.anchor = { target = anchor.target, placement = anchor.placement, gap = anchor.gap, align = anchor.align }
+    end
+    if node.style ~= nil then
+        if type(node.style) ~= "table" then
+            error("UI_INVALID_STYLE", 0)
+        end
+        local cleanStyle = {}
+        local styleCount = 0
+        for sk, sv in pairs(node.style) do
+            if type(sk) == "string" and #sk >= 1 and #sk <= 64 and string.match(sk, "^[A-Za-z][A-Za-z0-9%-]*$") ~= nil and sv ~= nil then
+                local strVal = type(sv) == "number" and (tostring(sv) .. "px") or tostring(sv)
+                if #strVal > 0 and #strVal <= 128 and string.find(strVal, "[;{}<>]") == nil then
+                    local lower = string.lower(strVal)
+                    if not string.find(lower, "url(", 1, true)
+                        and not string.find(lower, "expression(", 1, true)
+                        and not string.find(lower, "javascript:", 1, true)
+                        and not string.find(lower, "@import", 1, true) then
+                        styleCount += 1
+                        if styleCount <= 32 then
+                            cleanStyle[sk] = strVal
+                        end
+                    end
+                end
+            end
+        end
+        if styleCount > 0 then
+            clean.style = cleanStyle
+        end
     end
     if clean.min ~= nil and clean.max ~= nil and clean.min > clean.max then
         error("UI_INVALID_RANGE", 0)
@@ -233,6 +351,98 @@ local function sanitizeNode(node, depth, counter)
             clean.children[i] = sanitizeNode(child, depth + 1, counter)
         end
     end
+    if type(node.appearance) == "table" then
+        clean.appearance = {
+            sizing = sanitizeOptionalText(node.appearance.sizing, "appearance_sizing"),
+            height = sanitizeOptionalInt(node.appearance.height, "appearance_height"),
+        }
+    end
+    for _, listKey in ipairs({ "expandedIds", "layoutRefs" }) do
+        if type(node[listKey]) == "table" then
+            local arr = {}
+            for i, v in ipairs(node[listKey]) do
+                if i <= 256 and v ~= nil then
+                    arr[i] = resolveCanonicalLayoutRef(sanitizeOptionalText(tostring(v), listKey))
+                end
+            end
+            clean[listKey] = arr
+        end
+    end
+    if type(node.columns) == "table" then
+        local cols = {}
+        for i, col in ipairs(node.columns) do
+            if i <= 64 and type(col) == "table" then
+                cols[i] = {
+                    key = sanitizeOptionalText(col.key, "col_key"),
+                    label = sanitizeOptionalText(col.label, "col_label"),
+                    align = sanitizeOptionalText(col.align, "col_align"),
+                    width = type(col.width) == "number" and sanitizeOptionalInt(col.width, "col_width")
+                        or sanitizeOptionalText(col.width, "col_width"),
+                }
+            elseif i <= 64 and type(col) == "string" then
+                cols[i] = sanitizeOptionalText(col, "col_label")
+            end
+        end
+        clean.columns = cols
+    end
+    if type(node.cells) == "table" then
+        local cells = {}
+        for i, cell in ipairs(node.cells) do
+            if i <= 64 then
+                if type(cell) == "table" and cell.kind ~= nil then
+                    cells[i] = sanitizeNode(cell, depth + 1, counter)
+                elseif cell ~= nil then
+                    cells[i] = sanitizeOptionalText(tostring(cell), "cell_text")
+                end
+            end
+        end
+        clean.cells = cells
+    end
+    for _, nodeListKey in ipairs({ "rows", "items", "slides", "toolbar", "tabs" }) do
+        if type(node[nodeListKey]) == "table" then
+            local arr = {}
+            for i, item in ipairs(node[nodeListKey]) do
+                if i <= 256 then
+                    arr[i] = sanitizeNode(item, depth + 1, counter)
+                end
+            end
+            clean[nodeListKey] = arr
+        end
+    end
+    if type(node.appBar) == "table" then
+        clean.appBar = sanitizeNode(node.appBar, depth + 1, counter)
+    end
+    if type(node.windowControls) == "table" then
+        clean.windowControls = sanitizeNode(node.windowControls, depth + 1, counter)
+    end
+    local autoRefs = {}
+    if kind == "modal" or kind == "window" then
+        if clean.closable ~= false and clean.action ~= nil then
+            table.insert(autoRefs, "0xC3969E96#245250668")
+        end
+        if clean.minimizable == true then
+            table.insert(autoRefs, "0xC3969E96#245250678")
+        end
+    elseif kind == "panel" then
+        if clean.closable == true or clean.tone == "closable" then
+            table.insert(autoRefs, "0xC3969E96#245250668")
+        end
+        if clean.tone == "tree_item" and #clean.children > 0 then
+            table.insert(autoRefs, "0x99664CD5#240602255")
+        end
+    elseif kind == "button" or kind == "icon_button" then
+        if clean.tone == "close" or clean.tone == "close-inline" or clean.variant == "close" or clean.icon == "close" then
+            table.insert(autoRefs, "0xC3969E96#245250668")
+        elseif clean.tone == "minimize" or clean.tone == "minimize-inline" or clean.variant == "minimize" or clean.icon == "minimize" then
+            table.insert(autoRefs, "0xC3969E96#245250678")
+        end
+    end
+    if #autoRefs > 0 then
+        clean.layoutRefs = clean.layoutRefs or {}
+        for _, r in ipairs(autoRefs) do
+            table.insert(clean.layoutRefs, r)
+        end
+    end
     return clean
 end
 
@@ -264,6 +474,8 @@ exports.create = function(host, registry)
     local revision = 0
     local patches = {}
     local handlers = {}
+    local activeGenerations = {}
+    local preparing = nil
     local dirty = false
     local conflicts = {}
     local observation = {
@@ -319,8 +531,9 @@ exports.create = function(host, registry)
         return composed
     end
 
-    local function commitIfDirty()
-        if not dirty then
+    --[[ @summary Publish pending composition or capture it in the current native reload draft. ]]
+    local function commitIfDirty(stageReload)
+        if (preparing and not stageReload) or not dirty then
             return revision
         end
         local composed = composeSorted()
@@ -435,6 +648,9 @@ exports.create = function(host, registry)
     local function revokeOwnerGeneration(ownerModId, ownerGeneration)
         ensureRunning()
         assertNonEmptyString(ownerModId, "UI_INVALID_OWNER_MOD_ID")
+        if ownerGeneration == nil or activeGenerations[ownerModId] == ownerGeneration then
+            activeGenerations[ownerModId] = nil
+        end
         local removed = 0
         for id, patch in patches do
             if patch.ownerModId == ownerModId
@@ -481,6 +697,7 @@ exports.create = function(host, registry)
 
     local function pollAndDispatch()
         ensureRunning()
+        if preparing then error("UI_RELOAD_IN_PROGRESS", 0) end
         observeViews()
         commitIfDirty()
         local dispatched = 0
@@ -512,9 +729,18 @@ exports.create = function(host, registry)
         if type(ownerGeneration) ~= "number" or ownerGeneration < 1 or math.floor(ownerGeneration) ~= ownerGeneration then
             error("UI_INVALID_OWNER_GENERATION", 0)
         end
+        activeGenerations[ownerModId] = ownerGeneration
+        --[[ @summary Accept changes only from this owner's current generation. ]]
+        local function ensureWritable()
+            if activeGenerations[ownerModId] ~= ownerGeneration
+                or (preparing and preparing.owner ~= ownerModId) then
+                error("UI_INACTIVE_OWNER_GENERATION", 0)
+            end
+        end
         return table.freeze({
             kit = UiKit,
             register = function(desc, handlerFn)
+                ensureWritable()
                 if type(desc) ~= "table" then error("UI_INVALID_DESCRIPTOR", 0) end
                 return registerPatch({
                     patchId = desc.patchId or desc.id,
@@ -529,9 +755,11 @@ exports.create = function(host, registry)
                 }, handlerFn)
             end,
             update = function(patchId, node, priority)
+                ensureWritable()
                 return updatePatch(ownerModId, ownerGeneration, patchId, node, priority)
             end,
             remove = function(patchId)
+                ensureWritable()
                 return removePatch(ownerModId, patchId)
             end,
             observeViews = observeViews,
@@ -565,6 +793,31 @@ exports.create = function(host, registry)
 
     local manager = table.freeze({
         kit = UiKit,
+        --[[ @summary Isolate replacement patches until the host commits their owner generation. ]]
+        beginReload = function(ownerModId)
+            ensureRunning()
+            if preparing then error("UI_RELOAD_IN_PROGRESS", 0) end
+            local oldPatches, oldHandlers, oldRevision, oldDirty, oldConflicts =
+                patches, handlers, revision, dirty, conflicts
+            local oldGeneration = activeGenerations[ownerModId]
+            patches, handlers = table.clone(patches), table.clone(handlers)
+            revokeOwnerGeneration(ownerModId, nil)
+            local token = { owner = ownerModId }
+            preparing = token
+            return function(commit)
+                if preparing ~= token then error("UI_RELOAD_TOKEN_EXPIRED", 0) end
+                preparing = nil
+                if not commit then
+                    patches, handlers, revision, dirty, conflicts = oldPatches, oldHandlers, oldRevision, oldDirty, oldConflicts
+                    activeGenerations[ownerModId] = oldGeneration
+                end
+            end
+        end,
+        --[[ @summary Capture the prepared composition before the host publishes this generation. ]]
+        stageReloadPatches = function()
+            if not preparing then error("UI_RELOAD_NOT_IN_PROGRESS", 0) end
+            commitIfDirty(true)
+        end,
         registerPatch = registerPatch,
         updatePatch = updatePatch,
         removePatch = removePatch,
@@ -585,6 +838,10 @@ exports.create = function(host, registry)
     end
 
     return manager
+end
+
+exports.sanitizeNode = function(node)
+    return sanitizeNode(node, 1, { count = 0 })
 end
 
 return exports

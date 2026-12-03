@@ -16,4 +16,7 @@ assert.equal(width(50, 600), 70);
 assert.equal(width(220, 600), 240);
 assert.equal(width(700, 600), 600);
 assert.equal(width(20, 0), 0);
+const widths = context.exports.nativeTabWidths;
+assert.deepEqual(Array.from(widths([70, 140, 90, 140], 580)), [104, 174, 124, 174]);
+assert.deepEqual(Array.from(widths([100, 300, 250], 580)), [100, 300, 250]);
 console.log("native tab localization sizing passed");

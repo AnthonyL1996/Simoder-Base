@@ -20,6 +20,8 @@ local panel = UiKit.Panel({
 
 ## 2. TSX / JSX Usage (`ui/jsx-runtime.js` + `ui/jsx-runtime.d.ts`)
 
+Every `UiKit` primitive resolves directly to a genuine SimCity `.layout` / `window.scrui` control from `SimCityData` (`StandardButton`, `ConfirmButton`, `DangerButton`, `PlayButton`, `CloseButton`, `InfoButton`, `Dropdown` / `SettingsDropdown.js`, `Slider` / `SettingsSlider.js`, `Checkbox` / `SettingsCheckbox.js`, `TextInput`, `ProgressBar`, `PaletteTab`, `HorizontalTab`, `TreeFolder`, `TreeItem`). Custom HTML/CSS imitations are forbidden; missing native sources fail closed with a clear diagnostic.
+
 An original game button can be reused with per-instance sizing and a native-control anchor:
 
 ```tsx
@@ -128,7 +130,7 @@ All utility class names match `[A-Za-z0-9_-]` (validated by `simoder-mods` up to
 
 ## 6. Reusable Native `CloseButton`, `IconButton` & `WindowControls` (`cx` / `cva`)
 
-Both `<Modal onClose={...}>` / `UiKit.Modal({ closeAction = ... })` and `<Window onClose={...} minimizable>` render native-styled `22x22` header controls backed at runtime by SimCity's in-memory `scrui` 4-state image list (`Normal`, `Highlight`, `Selected`, `Disabled`) and hover/click sounds (`scrui.Play2DSound`) without bundling game assets or styles.
+Both `<Modal onClose={...}>` / `UiKit.Modal({ closeAction = ... })` and `<Window onClose={...} minimizable>` mount the original Launcher close and minimize controls through the shared scrui resource catalog, including their game-owned images and audio.
 
 Any mod can also compose arbitrary round or square icon buttons (`close`, `minimize`, `play`, `settings`, `refresh`, `check`, `warning`, or custom glyphs/URIs), `WindowControls`, `ProgressBar` tones, `Carousel` / `PaginationDots`, and `cx`/`cva` variant helpers:
 
@@ -148,16 +150,54 @@ Any mod can also compose arbitrary round or square icon buttons (`close`, `minim
   UiKit.WindowControls({ minimizable = true, minimizeAction = "min", closeAction = "close" })
   ```
 
+### Native resource availability
+
+The versioned Base bundle declares the shared native control catalog. Standard widgets use semantic source IDs. Explicit game layout and control IDs remain supported. A native control that cannot mount reports its source and the failure. The game settings slider requires a verified settings handler, so standalone mounts currently report it as unavailable.
+
+### Custom counter badge
+
+`NotificationIndicator` is a Simoder-owned counter badge by default. It supports a count and can be nested in UiKit controls. Passing an explicit game source selects the native control path.
+
 ## 7. Reactive `mountView`, Closures & Game HUD Views (`Window`, `HudDock`, `ToolbarButton`, `Tooltip`, `Icon`)
 
 TSX/JS mods can bind direct closures (`onClick`, `onChange`, `onCapture`, `onClose`, `onTabChange`) and reactive `ctx.state(...)` cells via `mountView(base.ui, descriptor, renderFn)` without manual `actionMap` tables. New `ingame.hud` primitives (`Window`, `HudDock`, `ToolbarButton`, `Tooltip`, `Icon`, `CloseButton`) and `Views` / `Slots` constants are exported from `simoder-base/ui/jsx-runtime`.
+
+### Standalone windows with an in-content frame
+
+When `api.windows.supportsFrame` is true, pass `frame` to `api.windows.open` to hide the system title bar. Compose the header in the window's `node` using existing UiKit controls.
+
+- `closeAction` is required. Bind it to a close control. The host closes the window and sends the `window_closed` lifecycle event.
+- `minimizeAction` and `maximizeAction` optionally bind controls to minimize and toggle maximize or restore.
+- `dragTarget` optionally identifies the UI node that starts native window dragging. Use a noninteractive node such as the title.
+
+Frame actions apply only to their owning window. Other actions still go to the window event handler. Omitting `frame` uses the system title bar.
 
 ## 8. Localization (`locs/*.toon`)
 
 Store per-locale `.toon` dictionaries under `locs/<tag>.toon` (for example `locs/en.toon`, `locs/pl.toon`) and resolve keys via `i18n.t(key, params?)` using the BCP-47 fallback chain (`game_locale -> primary_language -> author_fallbacks -> mod_default -> key`).
 
-## 9. Unified Vanilla Pill Buttons, Native `TabVariants` & Interactive `Storybook`
+## 9. Scalable `UiKit.Custom.*` / `Custom.*` Suite & Launcher Chrome
 
-- **Unified Vanilla Pill Buttons**: All `UiKit.Button` / `PrimaryButton` / `WarningButton` / `DangerButton` / `Info` controls (including the Launcher `MODS` trigger and Modal actions) share the same Vanilla SimCity pill button architecture backed by live `Button_Standard_*` 4-state images, translucent tone glazes (`primary`, `warning`, `danger`, `info`), hover GROW scale tweens, native `scrui.Play2DSound` feedback, and native cursor preservation.
-- **Tabs**: Set `source = UiKit.GameUi.Common.HorizontalTab` or `source={GameUi.Common.HorizontalTab}` to instantiate the game's original `scrui` tabs. Without `source`, the existing palette, rounded, segmented and underline variants use the HTML renderer and game CSS classes.
-- **Built-in Interactive `Storybook`**: Open the **Storybook** tab inside the Mods dialog to preview and interact with live examples of every supported `UiKit` component.
+`Simoder-Base` exposes a dedicated `UiKit.Custom` (Luau) and `Custom` (TSX/JSX) namespace for scalable and modern controls built on top of runtime-loaded SimCity textures and classes:
+
+- **1:1 Baseline Guarantee**: At Vanilla dimensions (`StandardButton` `130×28`, `Confirm`/`Danger` `110×25`, `PlayButton` `300×74`, `RoundButton` `22×22`, 2-button `WindowControls` `106×33`, `ProgressBar` `260×15`, `Slider` `195×11`, `NotificationIndicator` `14×14`, `PaginationDots` `16×16`), `Custom` components render identically to Vanilla. Resizing triggers runtime 9-slice or vector canvas scaling without stretching borders or end-caps.
+- **Components**:
+  - `Custom.RoundButton` (`IconButton`), `Custom.CloseButton`, `Custom.MinimizeButton`: generic 4-state sphere without `'×'` when `icon == nil`, supporting `Icons.Maximize`, `Icons.Restore`, `Icons.ChevronUp`, `Icons.ChevronDown`, `/Graphics/...` paths, and nested `children`.
+  - `Custom.Button`, `Custom.StandardButton`, `Custom.ConfirmButton`, `Custom.PrimaryButton`, `Custom.DangerButton`, `Custom.PlayButton`.
+  - `Custom.WindowControls` (`Close-Button_Tab.png` tray) & `Custom.AppBar` / `Custom.LauncherShell` (sharp-cornered non-scrolling Launcher header with drag + `dblclick` maximize/restore).
+  - `Custom.ComboBox` (with `document.body` floating portal), standalone interactive `Custom.Slider`, `Custom.ProgressBar`, `Custom.NotificationIndicator`, `Custom.PaginationDots`, `Custom.Carousel`.
+  - `Custom.TreeTable` / `Custom.TreeTableRow` (sticky column header bar, grid lines, tree indentation, inline expand chevron, secondary columns) & `Custom.Accordion` / `Custom.AccordionItem` (`single` / `multiple` modes, nesting).
+
+## 10. Cross-Mod Discovery (`api.interfaces.isInstalled` / `isEnabled`) & `Simoder UI Gallery`
+
+Mods can query whether another mod is installed or enabled without accessing privileged mod-management APIs:
+
+```luau
+if api.interfaces.isInstalled("simoder.ui_gallery") then
+    api.interfaces.whenAvailable("simoder.ui_gallery", function(gallery)
+        gallery.registerComponent({ ... })
+    end)
+end
+```
+
+`Simoder-Base` uses this mechanism to lazily register all built-in Vanilla `UiKit` and `UiKit.Custom` component pages into `Simoder UI Gallery` only when `simoder.ui_gallery` is installed.

@@ -4,11 +4,14 @@
 
 local exports = {}
 
-exports.create = function()
+exports.create = function(host)
+    local hostMods = (type(host) == "table" and type(host.mods) == "table") and host.mods or nil
     local stopped = false
     local exported = {} -- [modId] = { ownerGeneration, methods }
     local waiters = {} -- array of { callerModId, callerName, callerGeneration, targetModId, cb }
     local revokeListeners = {} -- array of { callerModId, cb }
+    local callers = {}
+    local preparing = nil
 
     local function ensureRunning()
         if stopped then error("MOD_INTERFACES_STOPPED", 0) end
@@ -27,6 +30,11 @@ exports.create = function()
             if type(v) == "function" then
                 local fn = v
                 proxy[k] = function(...)
+                    if preparing then error("INTERFACE_RELOAD_IN_PROGRESS", 0) end
+                    if stopped or exported[targetModId] ~= entry
+                        or callers[callerModId] ~= callerGeneration then
+                        error("INTERFACE_GENERATION_RETIRED", 0)
+                    end
                     local args = table.pack(...)
                     args[args.n + 1] = callerInfo
                     return fn(table.unpack(args, 1, args.n + 1))
@@ -54,6 +62,7 @@ exports.create = function()
     end
 
     local function revokeMod(modId)
+        callers[modId] = nil
         local hadExport = exported[modId] ~= nil
         exported[modId] = nil
 
@@ -82,10 +91,52 @@ exports.create = function()
 
     local function forMod(callerModId, callerModName, callerGeneration)
         ensureRunning()
+        callers[callerModId] = callerGeneration
+        local function ensureCurrent()
+            ensureRunning()
+            if callers[callerModId] ~= callerGeneration then
+                error("INTERFACE_GENERATION_RETIRED", 0)
+            end
+        end
         local safeName = (type(callerModName) == "string" and #callerModName > 0) and callerModName or callerModId
+        local function findModEntry(targetModId)
+            if type(targetModId) ~= "string" or #targetModId == 0 then
+                return nil, nil
+            end
+            if not hostMods or type(hostMods.list) ~= "function" then
+                return nil, nil
+            end
+            local ok, snap = pcall(hostMods.list)
+            if not ok or type(snap) ~= "table" then
+                return nil, nil
+            end
+            if type(snap.authoringMods) == "table" then
+                for _, m in ipairs(snap.authoringMods) do
+                    if type(m) == "table" and (m.id == targetModId or m.modId == targetModId) then
+                        return m, "authoring"
+                    end
+                end
+            end
+            if type(snap.nativeMods) == "table" then
+                for _, m in ipairs(snap.nativeMods) do
+                    if type(m) == "table" and (m.modId == targetModId or m.id == targetModId) then
+                        return m, "native"
+                    end
+                end
+            end
+            if type(snap.devUiMods) == "table" then
+                for _, m in ipairs(snap.devUiMods) do
+                    if type(m) == "table" and (m.modId == targetModId or m.id == targetModId) then
+                        return m, "devui"
+                    end
+                end
+            end
+            return nil, nil
+        end
+
         return table.freeze({
             export = function(methods)
-                ensureRunning()
+                ensureCurrent()
                 if type(methods) ~= "table" then
                     error("INTERFACE_EXPORT_TABLE_REQUIRED", 0)
                 end
@@ -99,20 +150,48 @@ exports.create = function()
                     ownerGeneration = callerGeneration,
                     methods = table.freeze(copy),
                 }
-                notifyWaiters(callerModId)
+                if not preparing then notifyWaiters(callerModId) end
                 return true
             end,
             isAvailable = function(targetModId)
-                ensureRunning()
+                ensureCurrent()
                 return type(targetModId) == "string" and exported[targetModId] ~= nil
             end,
+            isInstalled = function(targetModId)
+                ensureCurrent()
+                if type(targetModId) ~= "string" or #targetModId == 0 then
+                    return false
+                end
+                if targetModId == "simoder.base" or exported[targetModId] ~= nil or callers[targetModId] ~= nil then
+                    return true
+                end
+                local entry = findModEntry(targetModId)
+                return entry ~= nil
+            end,
+            isEnabled = function(targetModId)
+                ensureCurrent()
+                if type(targetModId) ~= "string" or #targetModId == 0 then
+                    return false
+                end
+                if targetModId == "simoder.base" or exported[targetModId] ~= nil or callers[targetModId] ~= nil then
+                    return true
+                end
+                local entry, kind = findModEntry(targetModId)
+                if not entry then
+                    return false
+                end
+                if kind == "authoring" then
+                    return entry.state == "active" or entry.enabled == true
+                end
+                return entry.status == "active" or entry.enabled == true
+            end,
             get = function(targetModId)
-                ensureRunning()
+                ensureCurrent()
                 if type(targetModId) ~= "string" then return nil end
                 return buildProxy(targetModId, callerModId, safeName, callerGeneration)
             end,
             whenAvailable = function(targetModId, cb)
-                ensureRunning()
+                ensureCurrent()
                 if type(targetModId) ~= "string" or type(cb) ~= "function" then
                     error("INTERFACE_WHEN_AVAILABLE_INVALID", 0)
                 end
@@ -124,12 +203,12 @@ exports.create = function()
                     cb = cb,
                 })
                 local existing = buildProxy(targetModId, callerModId, safeName, callerGeneration)
-                if existing then
+                if existing and not preparing then
                     pcall(cb, existing)
                 end
             end,
             onModRevoked = function(cb)
-                ensureRunning()
+                ensureCurrent()
                 if type(cb) ~= "function" then
                     error("INTERFACE_REVOKE_CALLBACK_INVALID", 0)
                 end
@@ -141,14 +220,57 @@ exports.create = function()
         })
     end
 
+    --[[ @summary Isolate one owner's registrations and delay callbacks until publication. ]]
+    local function beginReload(modId)
+        ensureRunning()
+        if preparing then error("INTERFACE_RELOAD_IN_PROGRESS", 0) end
+        local oldExports, oldWaiters, oldListeners, oldCallers =
+            exported, waiters, revokeListeners, callers
+        exported = table.clone(exported)
+        callers = table.clone(callers)
+        exported[modId], callers[modId] = nil, nil
+        waiters, revokeListeners = {}, {}
+        for _, waiter in ipairs(oldWaiters) do
+            if waiter.callerModId ~= modId then table.insert(waiters, waiter) end
+        end
+        for _, listener in ipairs(oldListeners) do
+            if listener.callerModId ~= modId then table.insert(revokeListeners, listener) end
+        end
+        local token = {}
+        preparing = token
+        return function(commit)
+            if preparing ~= token then error("INTERFACE_RELOAD_TOKEN_EXPIRED", 0) end
+            preparing = nil
+            if not commit then
+                exported, waiters, revokeListeners, callers =
+                    oldExports, oldWaiters, oldListeners, oldCallers
+                return
+            end
+            local newTargets = {}
+            for _, waiter in ipairs(waiters) do
+                if waiter.callerModId == modId and waiter.targetModId ~= modId then
+                    table.insert(newTargets, waiter)
+                end
+            end
+            notifyWaiters(modId)
+            for _, waiter in ipairs(newTargets) do
+                local proxy = buildProxy(waiter.targetModId, modId, waiter.callerName, waiter.callerGeneration)
+                if proxy then pcall(waiter.cb, proxy) end
+            end
+        end
+    end
+
     return table.freeze({
         forMod = forMod,
+        beginReload = beginReload,
         revokeMod = revokeMod,
         stop = function()
             stopped = true
             exported = {}
             waiters = {}
             revokeListeners = {}
+            callers = {}
+            preparing = nil
         end,
     })
 end

@@ -22,12 +22,23 @@ function validateEaWebKitCss(cssPath) {
     }
 }
 
+/** @summary Publish the compiled ES5 renderer with one atomic file replacement. */
 function compileOnce() {
     validateEaWebKitCss(path.join(BASE_DIR, "ui", "src", "applicator", "styles.css"));
-    build(BASE_DIR, ENTRY, OUTPUT, {
-        sourceRoot: "ui/src/applicator",
-        es5Iife: true,
-    });
+    const staging = fs.mkdtempSync(path.join(path.dirname(OUTPUT), ".applicator-"));
+    const stagedBundle = path.join(staging, path.basename(OUTPUT));
+    try {
+        build(BASE_DIR, ENTRY, stagedBundle, {
+            sourceRoot: "ui/src/applicator",
+            es5Iife: true,
+        });
+        fs.renameSync(stagedBundle + ".map", OUTPUT + ".map");
+        fs.renameSync(stagedBundle, OUTPUT);
+    } finally {
+        if (fs.existsSync(stagedBundle)) fs.unlinkSync(stagedBundle);
+        if (fs.existsSync(stagedBundle + ".map")) fs.unlinkSync(stagedBundle + ".map");
+        fs.rmdirSync(staging);
+    }
     console.log(`[build-ui] Compiled ${ENTRY} -> ${OUTPUT}`);
 }
 

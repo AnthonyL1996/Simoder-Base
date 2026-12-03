@@ -130,7 +130,12 @@ export function syncRegionTileButtons(host: any, doc: Document, container: HTMLE
 
     const triggerBtn = container.querySelector(".simoder-btn");
     const wrapper = container.querySelector("[data-simoder-patch]");
-    const patchId = wrapper ? wrapper.getAttribute("data-simoder-patch") || "simoder.base.mods-trigger-region" : "simoder.base.mods-trigger-region";
+    if (!wrapper) {
+        clearRegionTileButtons(doc);
+        return;
+    }
+    const patchId = wrapper.getAttribute("data-simoder-patch")!;
+    const emit = eventsForGeneration(Number(wrapper.getAttribute("data-simoder-generation")));
     const labelText = (triggerBtn && triggerBtn.textContent ? String(triggerBtn.textContent).replace(/^\s+|\s+$/g, "") : "") || "Mods";
 
     const mountedIds: { [id: string]: boolean } = {};
@@ -175,12 +180,7 @@ export function syncRegionTileButtons(host: any, doc: Document, container: HTMLE
                 if (e) {
                     e.cancelBubble = true;
                 }
-                host.events.push({
-                    patchId: pId,
-                    action: "open_region_mods",
-                    targetId: "mods_region_trigger_btn",
-                    value: payload,
-                });
+                emit(host, pId, "open_region_mods", "mods_region_trigger_btn", payload);
             };
         })(ctxPayload, patchId);
     }
@@ -215,3 +215,4 @@ export function positionRegionSlot(host: any, doc: Document, container: HTMLElem
     container.style.right = "auto";
     container.style.bottom = "auto";
 }
+import { eventsForGeneration } from "../patch-events";

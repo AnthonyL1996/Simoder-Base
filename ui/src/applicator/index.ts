@@ -10,11 +10,15 @@ import { attachModalSentinel, getUiManager, installCameraInputGuard } from "./sc
 import { applyModifyProps, resolvePatchTarget } from "./anchors/control-target";
 import { positionLauncherSlot } from "./anchors/launcher";
 import { positionAfterText } from "./anchors/native-anchor";
-import { nativeTabMinWidth } from "./reconciler/native-tab-sizing";
+import { nativeTabMinWidth, nativeTabWidths } from "./reconciler/native-tab-sizing";
 import { positionMainMenuSlot, removeVanillaHubButton } from "./anchors/main-menu-hub";
 import { clearRegionTileButtons, positionRegionSlot } from "./anchors/region-view";
 import { findInGameEscapeMenu, mountVanillaEscButton, removeVanillaEscButton } from "./anchors/escape-menu";
 import { renderDeclarativeNode } from "./reconciler/widgets";
+import { eventsForGeneration } from "./patch-events";
+import { releaseMountLayouts } from "./reconciler/native-layout-registry";
+import { preserveSplitDrawerScroll } from "./reconciler/split-stage";
+import { closeCustomComboPortal, syncCustomLayouts } from "./custom/index";
 
 function ensureStyles(doc: Document): void {
     const existing = doc.getElementById("simoder-ui-styles");
@@ -72,18 +76,6 @@ function hasNativeGameStyles(doc: Document): boolean {
         }
     }
     return false;
-}
-
-function pushEvent(host: any, patchId: string, action: string, targetId?: string | null, value?: string | null): void {
-    if (!action || host.events.length >= 64) {
-        return;
-    }
-    host.events.push({
-        patchId: String(patchId),
-        action: String(action),
-        targetId: targetId ? String(targetId) : null,
-        value: value !== undefined && value !== null ? String(value) : null,
-    });
 }
 
 function applySkipIntroIfRequested(host: any, packet: any): void {
@@ -205,31 +197,46 @@ function syncNativeModalControls(host: any): void {
         const wrap = control && control.__simoderModalWrapper;
         const parent = control && control.mParentControl && control.mParentControl.mRootElement;
         if (!wrap || !wrap.parentNode || !parent || !wrap.getBoundingClientRect || !parent.getBoundingClientRect) { continue; }
-        const a = wrap.getBoundingClientRect();
         const b = parent.getBoundingClientRect();
-        if (control.__simoderTabLabel && wrap.parentNode && control.__simoderTabMeasureWidth !== (wrap.parentNode as HTMLElement).clientWidth) {
-            const label = control.mChildren && control.mChildren[0] && control.mChildren[0].mTextElement;
+        if (control.__simoderTabLabel && wrap.parentNode && (wrap.parentNode as any).__simoderTabsSizedWidth !== (wrap.parentNode as HTMLElement).clientWidth) {
+            const row: any = wrap.parentNode;
             const canvas = wrap.ownerDocument.createElement("canvas");
             const context = canvas.getContext && canvas.getContext("2d");
-            if (label && context && window.getComputedStyle) {
-                const style = window.getComputedStyle(label, null);
-                context.font = [style.fontStyle || "normal", style.fontWeight || "normal", style.fontSize || "12px", style.fontFamily || "sans-serif"].join(" ");
-                const measuredText = style.textTransform === "uppercase" ? control.__simoderTabLabel.toUpperCase()
-                    : style.textTransform === "lowercase" ? control.__simoderTabLabel.toLowerCase() : control.__simoderTabLabel;
-                const available = (wrap.parentNode as HTMLElement).clientWidth;
-                const measuredWidth = context.measureText(measuredText).width;
-                const needed = nativeTabMinWidth(measuredWidth, available);
-                if (available > 0) { wrap.style.minWidth = needed + "px"; }
-                const textControl = control.mChildren && control.mChildren[0];
-                if (textControl && typeof textControl.SetTextOverflowEllipsis === "function") {
-                    textControl.SetTextOverflowEllipsis(available > 0 && measuredWidth + 20 > available);
+            if (context && window.getComputedStyle && row.clientWidth > 0) {
+                const available = row.clientWidth;
+                const sizes: any[] = [];
+                const minimums: number[] = [];
+                for (let j = 0; j < row.children.length; j += 1) {
+                    const item: any = row.children[j];
+                    const tab = item.__nativeControl;
+                    const textControl = tab && tab.__simoderTabText;
+                    const label = textControl && textControl.mTextElement;
+                    if (!tab || !label) { continue; }
+                    const style = window.getComputedStyle(label, null);
+                    context.font = [style.fontStyle || "normal", style.fontWeight || "normal", style.fontSize || "12px", style.fontFamily || "sans-serif"].join(" ");
+                    const measuredText = style.textTransform === "uppercase" ? tab.__simoderTabLabel.toUpperCase()
+                        : style.textTransform === "lowercase" ? tab.__simoderTabLabel.toLowerCase() : tab.__simoderTabLabel;
+                    const measuredWidth = context.measureText(measuredText).width;
+                    const minimum = nativeTabMinWidth(measuredWidth, available);
+                    minimums.push(minimum);
+                    sizes.push({ item: item, tab: tab, text: textControl, width: measuredWidth, minimum: minimum });
                 }
-                if (available > 0 && measuredWidth + 20 > available) { control.mRootElement.setAttribute("title", control.__simoderTabLabel); }
-                else { control.mRootElement.removeAttribute("title"); }
-                control.__simoderTabMeasureWidth = available;
+                const widths = nativeTabWidths(minimums, available);
+                for (let j = 0; j < sizes.length; j += 1) {
+                    const entry = sizes[j];
+                    entry.item.style.width = widths[j] + "px";
+                    entry.item.style.minWidth = entry.minimum + "px";
+                    if (typeof entry.text.SetTextOverflowEllipsis === "function") { entry.text.SetTextOverflowEllipsis(entry.width + 20 > available); }
+                    if (entry.width + 20 > available) { entry.tab.mRootElement.setAttribute("title", entry.tab.__simoderTabLabel); }
+                    else { entry.tab.mRootElement.removeAttribute("title"); }
+                }
+                row.__simoderTabsSizedWidth = available;
             }
         }
-        control.SetPosition(Math.round(a.left - b.left), Math.round(a.top - b.top), control.__simoderFillWidth ? Math.round(a.width) : control.mWidth, control.mHeight);
+        // @summary Measure after the row has been sized so the first tab uses its final width immediately.
+        const a = wrap.getBoundingClientRect();
+        const scale = control.__simoderScale || 1;
+        control.SetPosition(Math.round(a.left - b.left), Math.round(a.top - b.top), control.__simoderFillWidth ? Math.round(a.width / scale) : control.mWidth, control.__simoderFillHeight ? Math.round(a.height / scale) : control.mHeight);
         control.mRootElement.style.left = "0px";
         control.mRootElement.style.top = "0px";
     }
@@ -261,7 +268,7 @@ function ensureSlotContainer(host: any, doc: Document, viewName: string, slotNam
         container.onclick = function (e: any) {
             const tgt = e ? (e.target || e.srcElement) : null;
             if (tgt === container && host.activeModalClose) {
-                pushEvent(host, host.activeModalClose.patchId, host.activeModalClose.action, "modal_backdrop_close", null);
+                host.activeModalClose.emit(host, host.activeModalClose.patchId, host.activeModalClose.action, "modal_backdrop_close", null);
             }
         };
     }
@@ -318,8 +325,17 @@ export default function applyPatch(rawPacket: string): string {
         installTelemetryHooks(host);
         installCameraInputGuard();
 
+        if (!host.customResizeBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+            host.customResizeBound = true;
+            window.addEventListener("resize", function () {
+                syncCustomLayouts(host, doc);
+            }, false);
+        }
+
         const obs = observeCurrentViews(host);
         if (packet.op === "observe") {
+            syncCustomLayouts(host, doc);
+            syncNativeModalControls(host);
             return JSON.stringify({
                 ok: true,
                 observation: obs,
@@ -334,11 +350,13 @@ export default function applyPatch(rawPacket: string): string {
         }
 
         let gameLayoutsChanged = false;
-        if (packet.gameLayouts && typeof packet.gameLayouts === "object") {
-            const layoutFingerprint = JSON.stringify(packet.gameLayouts);
+        if (packet.op === "sync") {
+            const layouts = packet.gameLayouts && typeof packet.gameLayouts === "object" ? packet.gameLayouts : {};
+            const layoutFingerprint = JSON.stringify(layouts);
             gameLayoutsChanged = host.gameLayoutFingerprint !== layoutFingerprint;
             host.gameLayoutFingerprint = layoutFingerprint;
-            host.gameLayouts = packet.gameLayouts;
+            host.gameLayouts = layouts;
+
         }
         let gameCssChanged = false;
         if (typeof packet.gameCss === "string" && packet.gameCss.length > 0) {
@@ -353,7 +371,7 @@ export default function applyPatch(rawPacket: string): string {
                 if (host.keybindCaptureActive) { return; }
                 const code = e ? (e.keyCode || e.which) : 0;
                 if (code === 27 && host.activeModalClose) {
-                    pushEvent(host, host.activeModalClose.patchId, host.activeModalClose.action, "modal_escape_close", null);
+                    host.activeModalClose.emit(host, host.activeModalClose.patchId, host.activeModalClose.action, "modal_escape_close", null);
                 }
             }, false);
         }
@@ -383,6 +401,7 @@ export default function applyPatch(rawPacket: string): string {
 
         if (needsReconcile) {
             ensureStyles(doc);
+            const restoreDrawerScroll = preserveSplitDrawerScroll(doc);
             let focusRestore: { target: string; value: string; start: number; end: number } | null = null;
             const activeEl = doc.activeElement as HTMLInputElement | null;
             if (activeEl && activeEl.tagName === "INPUT" && (!activeEl.type || String(activeEl.type).toLowerCase() === "text")) {
@@ -407,6 +426,8 @@ export default function applyPatch(rawPacket: string): string {
                 }
                 host.nativeLayoutControls = [];
             }
+            releaseMountLayouts(host);
+            closeCustomComboPortal(host, doc);
             host.activeModalClose = null;
             const oldSlots = doc.querySelectorAll ? doc.querySelectorAll("[data-simoder-slot]") : [];
             for (let i = 0; i < oldSlots.length; i += 1) {
@@ -424,14 +445,16 @@ export default function applyPatch(rawPacket: string): string {
                     applyModifyProps(resolvePatchTarget(doc, p.target), p.node);
                     continue;
                 }
+                const emit = eventsForGeneration(p.ownerGeneration);
                 if (p.slot === "modal.overlay" && p.node && p.node.action) {
-                    host.activeModalClose = { patchId: p.patchId, action: p.node.action };
+                    host.activeModalClose = { patchId: p.patchId, action: p.node.action, emit: emit };
                 }
                 const slotName = p.slot || "menu.actions";
                 const container = ensureSlotContainer(host, doc, obs.phase, slotName);
-                const wrapper = renderDeclarativeNode(host, doc, p.patchId, p.node);
+                const wrapper = renderDeclarativeNode(host, doc, p.patchId, p.node, emit);
                 wrapper.id = "simoder-patch-" + p.patchId;
                 wrapper.setAttribute("data-simoder-patch", p.patchId);
+                wrapper.setAttribute("data-simoder-generation", String(p.ownerGeneration));
                 if (p.op === "prepend" && container.firstChild) {
                     container.insertBefore(wrapper, container.firstChild);
                 } else if (p.op === "insert_before" && p.target && container.querySelector) {
@@ -454,6 +477,12 @@ export default function applyPatch(rawPacket: string): string {
                 positionSlotContainer(host, doc, container, obs.phase, slotName);
             }
             fitModalScrollPanels(host, doc);
+            syncCustomLayouts(host, doc);
+            if (typeof setTimeout === "function") {
+                setTimeout(function () {
+                    syncCustomLayouts(host, doc);
+                }, 0);
+            }
             host.revision = packet.revision;
             host.reloadGen = reqReloadGen;
             host.lastPhase = obs.phase;
@@ -473,6 +502,7 @@ export default function applyPatch(rawPacket: string): string {
                     } catch (_e) {}
                 }
             }
+            restoreDrawerScroll();
         } else {
             const safePhase = obs.phase.replace(/[^a-zA-Z0-9_-]/g, "_");
             const actionsSlot = doc.getElementById("simoder-slot-" + safePhase + "-menu_actions");
@@ -486,6 +516,7 @@ export default function applyPatch(rawPacket: string): string {
             if (host.activeModalClose && (window.innerHeight || 0) !== host.lastModalFitH) {
                 fitModalScrollPanels(host, doc);
             }
+            syncCustomLayouts(host, doc);
         }
 
         syncNativeModalControls(host);

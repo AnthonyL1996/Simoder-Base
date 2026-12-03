@@ -1,242 +1,39 @@
 /**
- * Clean-room two-pass `scrui` declarative `.layout` positioning & renderer
- * ported from OpenSCP (`src/lib/game-ui/scrui.ts` + `replica/render.ts`).
+ * SimCity `.layout` (`UiNodeKind::GameLayout`) & native `window.scrui.cControlBase.Deserialize`
+ * renderer.
  * Strict ES5 compatible.
  */
 
-import { attachGameDrawable } from "./drawable";
+import { cloneMountLayout, deserializeGameControl, nativeControlUnavailable } from "./native-layout-registry";
 import { cx } from "../utils/cva";
 
-export const PIN_LEFT = 0;
-export const PIN_RIGHT = 1;
-export const PIN_STRETCH = 2;
-export const PIN_CENTER = 3;
-export const PIN_FILL = 4;
-export const PIN_PROPORTIONAL = 5;
-
-const HOVER_LAYERS: { [k: string]: boolean } = { ring: true, ring2: true, highlight: true };
-const SELECT_LAYERS: { [k: string]: boolean } = {
-    "ring on": true,
-    "frame on": true,
-    "toggle button2": true,
-    "icon on (white)": true,
-};
-const ALERT_LAYERS: { [k: string]: boolean } = {
-    tab: true,
-    "tool unlocked": true,
-    "critical red frame": true,
-    "caution alert triggered": true,
-    Need: true,
-    Opportunity: true,
-    "Category Icon Critical": true,
-    "Category Icon Alert": true,
-    "Category Icon Caution": true,
-    spec: true,
-};
-
-export function initOffsets(node: any, parentWidth: number, parentHeight: number): void {
-    const l = typeof node.left === "number" ? node.left : 0;
-    const t = typeof node.top === "number" ? node.top : 0;
-    const r = l + (typeof node.width === "number" ? node.width : 0);
-    const b = t + (typeof node.height === "number" ? node.height : 0);
-    const hp = typeof node.horizontalPinType === "number" ? node.horizontalPinType : PIN_LEFT;
-    const vp = typeof node.verticalPinType === "number" ? node.verticalPinType : PIN_LEFT;
-    const off = { lo: 0, ro: 0, to: 0, bo: 0 };
-
-    if (hp === PIN_RIGHT || hp === PIN_STRETCH) {
-        off.lo = l;
-        off.ro = r - parentWidth;
-    } else if (hp === PIN_CENTER) {
-        off.lo = l - parentWidth / 2;
-        off.ro = r - parentWidth / 2;
-    } else if (hp === PIN_PROPORTIONAL) {
-        off.lo = l - (node.leftProportionalRatio || 0) * parentWidth;
-        off.ro = r - (node.rightProportionalRatio || 0) * parentWidth;
-    }
-
-    if (vp === PIN_RIGHT || vp === PIN_STRETCH) {
-        off.to = t;
-        off.bo = b - parentHeight;
-    } else if (vp === PIN_CENTER) {
-        off.to = t - parentHeight / 2;
-        off.bo = b - parentHeight / 2;
-    } else if (vp === PIN_PROPORTIONAL) {
-        off.to = t - (node.topProportionalRatio || 0) * parentHeight;
-        off.bo = b - (node.bottomProportionalRatio || 0) * parentHeight;
-    }
-    node.__scruiOff = off;
-}
-
-export function designPass(root: any, stageW: number, stageH: number): void {
-    const walk = function (node: any, pw: number, ph: number) {
-        initOffsets(node, pw, ph);
-        const kids = node.children || [];
-        const nw = typeof node.width === "number" ? node.width : 0;
-        const nh = typeof node.height === "number" ? node.height : 0;
-        for (let i = 0; i < kids.length; i += 1) {
-            walk(kids[i], nw, nh);
-        }
-    };
-    walk(root, stageW, stageH);
-}
-
-export function updatePosition(node: any, parentWidth: number, parentHeight: number): { x: number; y: number; w: number; h: number } {
-    const off = node.__scruiOff || { lo: 0, ro: 0, to: 0, bo: 0 };
-    const l = typeof node.left === "number" ? node.left : 0;
-    const t = typeof node.top === "number" ? node.top : 0;
-    let x = l;
-    let y = t;
-    let w = typeof node.width === "number" ? node.width : 0;
-    let h = typeof node.height === "number" ? node.height : 0;
-    const hp = typeof node.horizontalPinType === "number" ? node.horizontalPinType : PIN_LEFT;
-    const vp = typeof node.verticalPinType === "number" ? node.verticalPinType : PIN_LEFT;
-
-    if (hp === PIN_STRETCH) {
-        w = Math.max(parentWidth - off.lo + off.ro, 0);
-    } else if (hp === PIN_RIGHT) {
-        x = parentWidth - w + off.ro;
-    } else if (hp === PIN_CENTER) {
-        x = parentWidth / 2 + off.lo;
-        w = Math.max(parentWidth / 2 + off.ro - x, 0);
-    } else if (hp === PIN_FILL) {
-        x = 0;
-        w = parentWidth;
-    } else if (hp === PIN_PROPORTIONAL) {
-        x = (node.leftProportionalRatio || 0) * parentWidth + off.lo;
-        w = Math.max(off.ro + (node.rightProportionalRatio || 0) * parentWidth - x, 0);
-    }
-
-    if (vp === PIN_STRETCH) {
-        h = Math.max(parentHeight - off.to + off.bo, 0);
-    } else if (vp === PIN_RIGHT) {
-        y = parentHeight - h + off.bo;
-    } else if (vp === PIN_CENTER) {
-        y = parentHeight / 2 + off.to;
-        h = Math.max(parentHeight / 2 + off.bo - y, 0);
-    } else if (vp === PIN_FILL) {
-        y = 0;
-        h = parentHeight;
-    } else if (vp === PIN_PROPORTIONAL) {
-        y = (node.topProportionalRatio || 0) * parentHeight + off.to;
-        h = Math.max(off.bo + (node.bottomProportionalRatio || 0) * parentHeight - y, 0);
-    }
-
-    return { x: x, y: y, w: w, h: h };
-}
-
-function isHiddenStateLayer(comment: string): boolean {
-    if (!comment) { return false; }
-    return !!(HOVER_LAYERS[comment] || SELECT_LAYERS[comment] || ALERT_LAYERS[comment]);
-}
-
-function placeScruiNode(
-    host: any,
-    doc: Document,
-    patchId: string,
-    outerNode: any,
-    layoutRef: string,
-    node: any,
-    parentEl: HTMLElement,
-    rect: { x: number; y: number; w: number; h: number },
-    pushEvent: (host: any, patchId: string, action: string, targetId?: string | null, value?: string | null) => void
-): void {
-    if (!node || node.visibility === false || isHiddenStateLayer(node.comment || "")) {
-        return;
-    }
-
-    const el = doc.createElement("div");
-    el.className = "simoder-scrui-el";
-    if (el.style) {
-        el.style.position = "absolute";
-        el.style.left = rect.x.toFixed(2) + "px";
-        el.style.top = rect.y.toFixed(2) + "px";
-        el.style.width = rect.w.toFixed(2) + "px";
-        el.style.height = rect.h.toFixed(2) + "px";
-        if (node.desiredOpacity !== undefined && node.desiredOpacity !== null) {
-            el.style.opacity = String(node.desiredOpacity);
-        }
-        if (node.zIndex !== undefined && node.zIndex !== null) {
-            el.style.zIndex = String(node.zIndex);
-        }
-        if (node.overflowType === 1) {
-            el.style.overflow = "hidden";
-        } else if (node.overflowType === 4) {
-            el.style.overflow = "auto";
-        }
-        if (node.rootElement && node.rootElement.backgroundColor) {
-            el.style.backgroundColor = String(node.rootElement.backgroundColor);
-        }
-    }
-    if (node.instanceID !== undefined && el.setAttribute) {
-        el.setAttribute("data-scrui-iid", String(node.instanceID));
-    }
-
-    const isButton = node.type === "cButton" || node.buttonType !== undefined && node.buttonType !== null;
-    const onActivate = isButton
-        ? function () {
-            const targetId = String(node.controlID || node.instanceID || outerNode.id || "scrui_btn");
-            const payload = node.comment ? String(node.comment) : layoutRef;
-            pushEvent(host, patchId, outerNode.action || "layout_click", targetId, payload);
-        }
-        : undefined;
-
-    const dr = node.drawable;
-    if (dr && typeof dr === "object") {
-        if (dr.type === 1) {
-            const st = dr.nineSliceStyles || dr.styles || [];
-            if (st.length > 0) {
-                attachGameDrawable(doc, el, {
-                    kind: "nine_slice",
-                    states: st,
-                    selected: node.isSelected === true,
-                    host: host,
-                    onActivate: onActivate,
-                });
-            }
-        } else if (dr.type === 2 && dr.images && dr.images.length > 0) {
-            attachGameDrawable(doc, el, {
-                kind: "image",
-                states: dr.images,
-                selected: node.isSelected === true,
-                host: host,
-                onActivate: onActivate,
-            });
-        } else if (dr.type === 5 && dr.cssStyles && dr.cssStyles.length > 0) {
-            attachGameDrawable(doc, el, {
-                kind: "css",
-                states: dr.cssStyles,
-                selected: node.isSelected === true,
-                host: host,
-                onActivate: onActivate,
-            });
-        }
-    } else if (onActivate) {
-        el.onclick = onActivate;
-    }
-
-    if (typeof node.text === "string" && node.text.length > 0) {
-        const txtEl = doc.createElement("div");
-        txtEl.className = "simoder-scrui-text" + (node.textStyle ? " " + String(node.textStyle) : "");
-        txtEl.textContent = node.text;
-        if (node.textColor && txtEl.style) {
-            txtEl.style.color = String(node.textColor);
-        }
-        el.appendChild(txtEl);
-    }
-
-    parentEl.appendChild(el);
-
+function stripLocaleRefsDeep(node: any): void {
+    if (!node || typeof node !== "object") { return; }
+    delete node.localeString;
+    delete node.tooltipLocaleString;
+    delete node.placeholderLocaleString;
     const kids = node.children || [];
     for (let i = 0; i < kids.length; i += 1) {
-        const child = kids[i];
-        const childRect = updatePosition(child, rect.w, rect.h);
-        placeScruiNode(host, doc, patchId, outerNode, layoutRef, child, el, childRect, pushEvent);
+        stripLocaleRefsDeep(kids[i]);
     }
+}
+
+function measureTextWidthPx(doc: Document, text: string): number {
+    if (!text) { return 0; }
+    try {
+        const canvas = doc.createElement("canvas");
+        const ctx2d = canvas && canvas.getContext && canvas.getContext("2d");
+        if (ctx2d) {
+            ctx2d.font = "bold 12px EAAGSimCityStdBk, Arial, Helvetica, sans-serif";
+            return Math.ceil(ctx2d.measureText(text).width);
+        }
+    } catch (_e) {}
+    return Math.ceil(text.length * 7.5);
 }
 
 /**
  * Render a declarative SimCity `.layout` (`UiNodeKind::GameLayout`) inside `outerNode`
- * using the two-pass `scrui` pin engine.
+ * using `window.scrui.cControlBase.Deserialize`.
  */
 export function renderGameLayoutNode(
     host: any,
@@ -246,39 +43,144 @@ export function renderGameLayoutNode(
     pushEvent: (host: any, patchId: string, action: string, targetId?: string | null, value?: string | null) => void
 ): HTMLElement {
     const layoutRef = String((outerNode && outerNode.value) || "");
-    const rawTree = host && host.gameLayouts ? host.gameLayouts[layoutRef] : null;
+    const rawTree = outerNode.__nativeRawTree || (host && host.gameLayouts ? host.gameLayouts[layoutRef] : null);
 
-    // @summary Instantiate the installed control with the game's own scrui implementation.
-    if (outerNode.tone === "native" && rawTree) {
-        const scrui: any = (window as any).scrui;
+    if (rawTree) {
+        const scrui: any = typeof window !== "undefined" ? (window as any).scrui : null;
         const mgr = scrui && scrui.gUIManager;
         const anchorTarget = outerNode.anchor && mgr && mgr.FindControlByID && mgr.FindControlByID(outerNode.anchor.target);
-        const parent = anchorTarget && anchorTarget.mParentControl || (mgr && mgr.GetRootWindow && mgr.GetRootWindow());
+        const anchor = anchorTarget ? outerNode.anchor : null;
+        const parent = (anchorTarget && anchorTarget.mParentControl) || (mgr && mgr.GetRootWindow && mgr.GetRootWindow());
         if (parent && scrui.cControlBase && typeof scrui.cControlBase.Deserialize === "function") {
-            const source = JSON.parse(JSON.stringify(rawTree));
+            const source = cloneMountLayout(host, mgr, rawTree);
+            if ((outerNode.label !== undefined && outerNode.label !== null)
+                || (outerNode.tooltip !== undefined && outerNode.tooltip !== null)
+                || (typeof window !== "undefined" && !("Client" in window))) {
+                stripLocaleRefsDeep(source);
+            }
             source.controlID = 0;
-            // @summary Isolate modal tabs from radio groups owned by the game's root window.
-            if (outerNode.nativeTab) { source.buttonType = 1; }
-            const control = scrui.cControlBase.Deserialize(source, parent);
+            const isTreeRow = outerNode.nativeTreeFolder === true || outerNode.nativeTreeItem === true;
+            if (isTreeRow && Array.isArray(source.children)) {
+                const keptKids: any[] = [];
+                for (let ci = 0; ci < source.children.length; ci += 1) {
+                    const ch = source.children[ci];
+                    if (!ch) { continue; }
+                    if (ch.type === "cButton" || ch.desiredOpacity === 0) { continue; }
+                    keptKids.push(ch);
+                }
+                source.children = keptKids;
+            }
+            if (outerNode.nativeTab || isTreeRow) {
+                source.buttonType = 1;
+            }
+            const fullLabel = String(outerNode.label || "") + (outerNode.badge ? " (" + outerNode.badge + ")" : "");
+            const srcW = source.width || 120;
+            const srcH = source.height || 28;
+            const rowH = isTreeRow && outerNode.height > 0 ? outerNode.height : srcH;
+            let targetWidth = outerNode.width > 0 ? outerNode.width : srcW;
+            if (!outerNode.nativeTab && !isTreeRow && !outerNode.nativeDecor && !outerNode.nativeInput && outerNode.width === undefined && fullLabel) {
+                const estW = measureTextWidthPx(doc, fullLabel.toUpperCase()) + 32;
+                if (estW > targetWidth) { targetWidth = estW; }
+            }
+            const scale = !isTreeRow && outerNode.height > 0 && srcH > 0 ? outerNode.height / srcH : 1;
+            const renderWidth = outerNode.width > 0 ? targetWidth : targetWidth * scale;
+            targetWidth = renderWidth / scale;
+            const control = deserializeGameControl(scrui, source, parent, layoutRef);
             if (control && control.mRootElement) {
+                if (control.mRootElement.setAttribute && layoutRef) {
+                    control.mRootElement.setAttribute("data-simoder-source", layoutRef);
+                }
                 if (outerNode.className && typeof control.GetClassName === "function") {
                     const instanceClasses = String(outerNode.className).replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 256);
                     const nativeClassName = control.GetClassName;
                     control.GetClassName = function () { return cx(nativeClassName.apply(this, arguments), instanceClasses); };
                     control.mRootElement.className = control.GetClassName();
                 }
-                control.SetPosition(0, 0, source.width, source.height);
-                const scale = outerNode.height > 0 ? outerNode.height / source.height : 1;
+                control.SetPosition(0, 0, targetWidth, rowH);
                 if (scale !== 1 && typeof control.SetScale === "function") {
                     control.mRootElement.style.webkitTransformOrigin = "0 0";
                     control.SetScale(scale);
                 }
-                const child = source.children && source.children[0];
-                const text = child && child.controlID && control.FindControlByID && control.FindControlByID(child.controlID)
-                    || control.mChildren && control.mChildren[0];
-                if (text && typeof text.SetText === "function") {
-                    text.SetText(String(outerNode.label || "") + (outerNode.badge ? " (" + outerNode.badge + ")" : ""));
-                    // @summary Keep the original text style readable when the native button is scaled down.
+                const textControls: any[] = [];
+                const kids = control.mChildren || [];
+                for (let i = 0; i < kids.length; i += 1) {
+                    if (kids[i] && typeof kids[i].SetText === "function") { textControls.push(kids[i]); }
+                }
+                const treeLeftPad = (outerNode.nativeTreeFolder || outerNode.hasExpander) ? 24 : 11;
+                if (textControls.length === 0 && fullLabel.length > 0 && typeof scrui.cText === "function" && !outerNode.nativeDecor && !outerNode.nativeInput) {
+                    const leftPad = isTreeRow ? treeLeftPad : 8;
+                    const createdTxt = new scrui.cText(0, leftPad, Math.max(0, Math.round((rowH - 16) / 2)), Math.max(40, srcW - leftPad - 8), 16, control);
+                    if (typeof createdTxt.SetIgnoreMouse === "function") { createdTxt.SetIgnoreMouse(true); }
+                    if (typeof createdTxt.SetTextWrap === "function") { createdTxt.SetTextWrap(false); }
+                    if (typeof createdTxt.SetTextOverflowEllipsis === "function") { createdTxt.SetTextOverflowEllipsis(true); }
+                    if (typeof createdTxt.SetTextStyle === "function") {
+                        createdTxt.SetTextStyle(outerNode.nativeTreeFolder ? "Header_12_Left_Upper" : (isTreeRow ? "Body_Bold_14_Left" : "Head_12_Cr_Vmid_UC"));
+                    }
+                    textControls.push(createdTxt);
+                }
+                const text = textControls[0];
+                if (text && (outerNode.label !== undefined && outerNode.label !== null || outerNode.badge || outerNode.nativeTab || isTreeRow)) {
+                    for (let i = 0; i < textControls.length; i += 1) {
+                        textControls[i].SetText(fullLabel);
+                        if (outerNode.nativeTab && textControls.length === 2 && typeof textControls[i].SetVisibility === "function") {
+                            textControls[i].SetVisibility(outerNode.selected ? i === 0 : i === 1);
+                        }
+                    }
+                    if (isTreeRow) {
+                        for (let i = 0; i < textControls.length; i += 1) {
+                            const tc = textControls[i];
+                            if (typeof tc.SetIgnoreMouse === "function") { tc.SetIgnoreMouse(true); }
+                            if (typeof tc.SetTextWrap === "function") { tc.SetTextWrap(false); }
+                            if (typeof tc.SetTextOverflowEllipsis === "function") { tc.SetTextOverflowEllipsis(true); }
+                            if (typeof tc.SetTextStyle === "function") {
+                                tc.SetTextStyle(outerNode.nativeTreeFolder ? "Header_12_Left_Upper" : "Body_Bold_14_Left");
+                            }
+                            if (typeof tc.SetTextColor === "function") {
+                                tc.SetTextColor(outerNode.selected ? "rgb(255, 255, 255)" : (outerNode.nativeTreeFolder ? "rgb(38, 94, 148)" : "rgb(45, 72, 98)"));
+                            }
+                            if (typeof tc.SetPosition === "function") {
+                                tc.SetPosition(treeLeftPad, Math.max(0, Math.round((rowH - 16) / 2)), Math.max(40, srcW - treeLeftPad - 8), 16);
+                            }
+                            if (typeof tc.SetPinning === "function" && scrui.cControlBase) {
+                                tc.SetPinning(scrui.cControlBase.kPinStretch || 2, scrui.cControlBase.kPinLeft || 0);
+                            }
+                            if (tc.mTextElement && tc.mTextElement.style) {
+                                tc.mTextElement.style.textAlign = "left";
+                                tc.mTextElement.style.lineHeight = "16px";
+                                tc.mTextElement.style.whiteSpace = "nowrap";
+                                tc.mTextElement.style.overflow = "hidden";
+                                tc.mTextElement.style.textOverflow = "ellipsis";
+                            }
+                        }
+                    }
+                    if (!outerNode.nativeTab && !isTreeRow && !outerNode.nativeDecor && !outerNode.nativeInput && outerNode.width === undefined && fullLabel && text.mTextElement && window.getComputedStyle) {
+                        const canvas = doc.createElement("canvas");
+                        const ctx2d = canvas.getContext && canvas.getContext("2d");
+                        if (ctx2d) {
+                            const cs = window.getComputedStyle(text.mTextElement, null);
+                            ctx2d.font = [cs.fontStyle || "normal", cs.fontWeight || "normal", cs.fontSize || "12px", cs.fontFamily || "EAAGSimCityStdBk, sans-serif"].join(" ");
+                            const measuredText = cs.textTransform === "uppercase" ? fullLabel.toUpperCase()
+                                : cs.textTransform === "lowercase" ? fullLabel.toLowerCase() : fullLabel;
+                            const measuredW = Math.ceil(ctx2d.measureText(measuredText).width);
+                            if (measuredW + 28 > targetWidth) { targetWidth = measuredW + 28; }
+                        }
+                    }
+                    if (!outerNode.nativeTab && !isTreeRow && !outerNode.nativeDecor && !outerNode.nativeInput) {
+                        control.SetPosition(0, 0, targetWidth, srcH);
+                        for (let i = 0; i < textControls.length; i += 1) {
+                            const tc = textControls[i];
+                            if (typeof tc.SetPinning === "function" && scrui.cControlBase) {
+                                tc.SetPinning(scrui.cControlBase.kPinLeft || 0, tc.mVerticalPinType || 0);
+                            }
+                            if (typeof tc.SetPosition === "function") {
+                                tc.SetPosition(6, typeof tc.mTop === "number" ? tc.mTop : Math.max(2, Math.round((srcH - 18) / 2)), Math.max(20, targetWidth - 12), tc.mHeight || 18);
+                            }
+                            if (tc.mTextElement && tc.mTextElement.style) {
+                                tc.mTextElement.style.textAlign = "center";
+                                tc.mTextElement.style.width = "100%";
+                            }
+                        }
+                    }
                     if (scale < 1 && text.mTextElement && typeof text.SetScale === "function" && window.getComputedStyle) {
                         const fontSize = parseFloat(window.getComputedStyle(text.mTextElement, null).fontSize || "0");
                         if (fontSize > 0 && fontSize * scale < 10) {
@@ -287,37 +189,60 @@ export function renderGameLayoutNode(
                     }
                 }
                 if (typeof control.SetEnabled === "function") { control.SetEnabled(!outerNode.disabled); }
-                if (outerNode.nativeTab && typeof control.SetSelected === "function") { control.SetSelected(outerNode.selected === true); }
+                if ((outerNode.nativeTab || isTreeRow) && typeof control.SetSelected === "function") {
+                    control.SetSelected(outerNode.selected === true);
+                }
                 if (outerNode.tooltip && typeof control.SetTooltipText === "function") { control.SetTooltipText(String(outerNode.tooltip)); }
                 const activate = function () {
                     if (outerNode.disabled) { return; }
+                    if (outerNode.copyText && typeof (window as any).__simoderCopyText === "function") {
+                        (window as any).__simoderCopyText(String(outerNode.copyText));
+                    }
                     pushEvent(host, patchId, outerNode.action || "layout_click", outerNode.id, null);
                 };
-                if (outerNode.anchor || outerNode.nativeTab) { control.RegisterEventCallback(scrui.kMsgTypeButtonClicked, activate); }
+                if (anchor || outerNode.nativeTab) { control.RegisterEventCallback(scrui.kMsgTypeButtonClicked, activate); }
                 host.nativeLayoutControls = host.nativeLayoutControls || [];
                 host.nativeLayoutControls.push(control);
+                control.__simoderScale = scale;
+                const isActionButton = !outerNode.nativeTab && !isTreeRow && !outerNode.nativeDecor && !outerNode.nativeInput;
                 const nativeWrap = doc.createElement("div");
+                if (isActionButton) {
+                    nativeWrap.className = "simoder-btn";
+                    (nativeWrap as any).__simoderTriggerLabel = String(outerNode.label || "");
+                    (nativeWrap as any).__simoderTriggerBadge = String(outerNode.badge || "");
+                    (nativeWrap as any).__simoderActivate = activate;
+                }
                 nativeWrap.style.position = "relative";
-                nativeWrap.style.width = (source.width * scale) + "px";
-                nativeWrap.style.height = (source.height * scale) + "px";
+                nativeWrap.style.width = isTreeRow ? "100%" : (targetWidth * scale) + "px";
+                nativeWrap.style.height = (isTreeRow && outerNode.height > 0 ? outerNode.height : (srcH * scale)) + "px";
                 nativeWrap.style.pointerEvents = "none";
-                if (outerNode.anchor) { nativeWrap.style.margin = "0"; }
+                if (anchor) { nativeWrap.style.margin = "0"; }
                 (nativeWrap as any).__nativeControl = control;
                 (nativeWrap as any).__nativeSetText = function (value: string): void {
                     if (text && typeof text.SetText === "function") { text.SetText(value); }
                 };
-                (nativeWrap as any).__nativeAnchor = outerNode.anchor;
-                if (!outerNode.anchor) {
-                    // @summary Keep native controls inside their modal's clipping and stacking context.
-                    nativeWrap.style.display = "inline-block";
+                (nativeWrap as any).__nativeAnchor = anchor;
+                if (!anchor) {
+                    nativeWrap.style.display = isTreeRow ? "block" : "inline-block";
+                    if (isTreeRow) {
+                        control.__simoderFillWidth = true;
+                        control.__simoderFillHeight = true;
+                    }
                     control.mRootElement.style.pointerEvents = "auto";
-                    // @summary Modal input is isolated from scrui, so forward activation at the DOM boundary.
-                    if (!outerNode.nativeInput) {
+                    if (outerNode.nativeDecor) {
+                        nativeWrap.style.display = "block";
+                        nativeWrap.style.width = "100%";
+                        control.mRootElement.style.pointerEvents = "none";
+                        control.__simoderFillWidth = true;
+                    } else if (!outerNode.nativeInput && (outerNode.action || outerNode.nativeTab || isTreeRow)) {
                         const trigger = outerNode.nativeTab && typeof control.Private_OnClick === "function"
                             ? function () { if (!outerNode.disabled) { control.Private_OnClick(); } }
                             : activate;
                         control.mRootElement.onclick = trigger;
-                        control.mRootElement.setAttribute("role", "button");
+                        if (outerNode.action && !outerNode.disabled) {
+                            control.mRootElement.setAttribute("data-simoder-native-action", outerNode.action);
+                        }
+                        control.mRootElement.setAttribute("role", outerNode.nativeTab ? "tab" : "button");
                         control.mRootElement.setAttribute("tabindex", outerNode.disabled ? "-1" : "0");
                         control.mRootElement.setAttribute("aria-disabled", outerNode.disabled ? "true" : "false");
                         control.mRootElement.onkeydown = function (event: any) {
@@ -326,8 +251,7 @@ export function renderGameLayoutNode(
                                 trigger();
                             }
                         };
-                        if (outerNode.nativeTab) {
-                            // @summary Forward hover to the original control while modal events stay isolated.
+                        if (outerNode.nativeTab || isTreeRow) {
                             control.mRootElement.onmouseover = function (event: any) {
                                 const from = event && event.relatedTarget;
                                 if ((!from || !control.mRootElement.contains(from)) && typeof control.Private_OnGainFocus === "function") { control.Private_OnGainFocus(null); }
@@ -336,13 +260,16 @@ export function renderGameLayoutNode(
                                 const to = event && event.relatedTarget;
                                 if ((!to || !control.mRootElement.contains(to)) && typeof control.Private_OnLoseFocus === "function") { control.Private_OnLoseFocus(null); }
                             };
-                            control.mRootElement.setAttribute("role", "tab");
+                        }
+                        if (outerNode.nativeTab) {
                             control.mRootElement.setAttribute("aria-selected", outerNode.selected ? "true" : "false");
                             nativeWrap.style.width = (100 / outerNode.tabCount) + "%";
+                            control.__simoderTabCount = outerNode.tabCount;
                             control.__simoderFillWidth = true;
-                            control.__simoderTabLabel = String(outerNode.label || "") + (outerNode.badge ? " (" + outerNode.badge + ")" : "");
+                            control.__simoderTabText = outerNode.selected && textControls.length === 2 ? textControls[0] : (textControls[1] || textControls[0]);
+                            control.__simoderTabLabel = fullLabel;
                         }
-                    } else {
+                    } else if (outerNode.nativeInput) {
                         nativeWrap.style.display = "block";
                         nativeWrap.style.width = "100%";
                         control.__simoderFillWidth = true;
@@ -359,46 +286,11 @@ export function renderGameLayoutNode(
         }
     }
 
-    if (outerNode.tone === "native") {
-        const unavailable = doc.createElement("div");
-        unavailable.textContent = "Native game control unavailable";
-        return unavailable;
-    }
 
-    const wrap = doc.createElement("div");
-    wrap.className = "simoder-game-layout";
-    const stageW = typeof outerNode?.width === "number" && outerNode.width > 0
-        ? outerNode.width
-        : (rawTree && typeof rawTree.width === "number" && rawTree.width > 0 ? rawTree.width : 320);
-    const stageH = typeof outerNode?.height === "number" && outerNode.height > 0
-        ? outerNode.height
-        : (rawTree && typeof rawTree.height === "number" && rawTree.height > 0 ? rawTree.height : 120);
-
-    if (wrap.style) {
-        wrap.style.position = "relative";
-        wrap.style.overflow = "hidden";
-        wrap.style.width = stageW + "px";
-        wrap.style.height = stageH + "px";
-    }
-
-    if (!rawTree || typeof rawTree !== "object") {
-        const diag = doc.createElement("div");
-        diag.className = "simoder-text-muted Body_10_LT_Vmid_Grey";
-        diag.textContent = "Layout unavailable: " + (layoutRef || "(empty)");
-        wrap.appendChild(diag);
-        return wrap;
-    }
-
-    const tree = JSON.parse(JSON.stringify(rawTree));
-    const designW = typeof tree.width === "number" && tree.width > 0 ? tree.width : stageW;
-    const designH = typeof tree.height === "number" && tree.height > 0 ? tree.height : stageH;
-    designPass(tree, designW, designH);
-    placeScruiNode(host, doc, patchId, outerNode, layoutRef, tree, wrap, {
-        x: 0,
-        y: 0,
-        w: stageW,
-        h: stageH,
-    }, pushEvent);
-
-    return wrap;
+    const manager = typeof window !== "undefined" && (window as any).scrui && (window as any).scrui.gUIManager;
+    const runtime = typeof window !== "undefined" && (window as any).scrui;
+    const reason = !rawTree ? "resource missing" :
+        !manager || !runtime.cControlBase || typeof runtime.cControlBase.Deserialize !== "function" ?
+            "scrui runtime unavailable" : "scrui mount failed";
+    return nativeControlUnavailable(doc, outerNode.id, layoutRef, reason);
 }

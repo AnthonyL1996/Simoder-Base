@@ -8,6 +8,7 @@ exports.create = function()
     local stopped = false
     local entries = {} -- [fullId] = { fullId, ownerModId, ownerModName, ownerGeneration, id, title, description, buttonLabel, badge, onActivate }
     local rev = 0
+    local preparing = nil
 
     local function ensureRunning()
         if stopped then error("DEV_TOOLS_STOPPED", 0) end
@@ -34,6 +35,7 @@ exports.create = function()
     end
 
     local function invoke(fullId)
+        if preparing then return false end
         local item = entries[fullId]
         if not item or type(item.onActivate) ~= "function" then
             return false
@@ -96,6 +98,21 @@ exports.create = function()
 
     return table.freeze({
         forMod = forMod,
+        --[[ @summary Stage a replacement developer-tool registration set for one mod. ]]
+        beginReload = function(modId)
+            ensureRunning()
+            if preparing then error("DEV_TOOL_RELOAD_IN_PROGRESS", 0) end
+            local previous, previousRevision = entries, rev
+            entries = table.clone(entries)
+            revokeMod(modId)
+            local token = {}
+            preparing = token
+            return function(commit)
+                if preparing ~= token then error("DEV_TOOL_RELOAD_TOKEN_EXPIRED", 0) end
+                preparing = nil
+                if not commit then entries, rev = previous, previousRevision end
+            end
+        end,
         list = list,
         invoke = invoke,
         revision = function() return rev end,
@@ -103,6 +120,7 @@ exports.create = function()
         stop = function()
             stopped = true
             entries = {}
+            preparing = nil
         end,
     })
 end
