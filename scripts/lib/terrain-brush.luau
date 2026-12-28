@@ -52,9 +52,9 @@ exports.computeRect = function(info, worldX, worldY, radiusMeters)
     local side = info.side
     local u = (worldX / info.flatScale + 1) * 0.5
     local v = (worldY / info.flatScale + 1) * 0.5
-    local cx = u * (side - 1)
-    local cy = v * (side - 1)
-    local cellMeters = info.flatScale / side
+    local cx = u * side - 0.5
+    local cy = v * side - 0.5
+    local cellMeters = (2 * info.flatScale) / side
     local rCells = math.max(1, math.min(MAX_RECT_SIDE * 0.5 - 1, rMeters / cellMeters))
 
     local x0 = math.max(0, math.floor(cx - rCells))
@@ -85,7 +85,7 @@ local function cloneArray(src)
     return out
 end
 
---[[ @summary Apply one brush stroke (raise/lower/smooth/flatten) using generic api.terrain and return its undo delta. ]]
+--[[ @summary Apply one brush stroke (raise/lower/smooth/flatten/reset) using generic api.terrain and return its undo delta. ]]
 exports.applyStroke = function(terrainApi, worldX, worldY, params)
     if type(terrainApi) ~= "table"
         or type(terrainApi.getInfo) ~= "function"
@@ -121,6 +121,18 @@ exports.applyStroke = function(terrainApi, worldX, worldY, params)
         local cxi = clamp(math.floor(rect.centerX + 0.5) - rect.x0, 0, w - 1)
         local cyi = clamp(math.floor(rect.centerY + 0.5) - rect.y0, 0, h - 1)
         targetMeters = before[cyi * w + cxi + 1] or 0
+    end
+
+    local orig = nil
+    if mode == "reset" then
+        if type(terrainApi.readOriginalHeightRect) ~= "function" then
+            return nil, "ORIGINAL_HEIGHT_UNAVAILABLE"
+        end
+        local origData, origErr = terrainApi.readOriginalHeightRect(rect.x0, rect.y0, rect.w, rect.h)
+        if not origData then
+            return nil, origErr or "ORIGINAL_READ_FAILED"
+        end
+        orig = origData
     end
 
     local mean = 0
@@ -164,13 +176,19 @@ exports.applyStroke = function(terrainApi, worldX, worldY, params)
                     end
                     local avg = (nCount > 0) and (nSum / nCount) or mean
                     nextZ = z + (avg - z) * alpha
+                elseif mode == "reset" then
+                    local alpha = clamp(strength * weight, 0, 1)
+                    local origZ = orig[idx]
+                    if type(origZ) == "number" then
+                        nextZ = z + (origZ - z) * alpha
+                    end
                 end
                 after[idx] = clamp(nextZ, minH, maxH)
             end
         end
     end
 
-    local written, writeErr = terrainApi.writeHeightRect(rect.x0, rect.y0, rect.w, rect.h, after)
+    local written, writeErr = terrainApi.writeHeightRect(rect.x0, rect.y0, rect.w, rect.h, after, p.deferCollision == true)
     if not written then
         return nil, writeErr or "WRITE_FAILED"
     end
@@ -242,6 +260,7 @@ local MODE_COLORS = table.freeze({
     lower = WorldOverlay.PALETTE.warning,
     smooth = WorldOverlay.PALETTE.info,
     flatten = WorldOverlay.PALETTE.accent,
+    reset = 0x22C7D6,
     water = WorldOverlay.PALETTE.water,
 })
 
