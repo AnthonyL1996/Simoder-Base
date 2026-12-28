@@ -17,7 +17,10 @@ import type { LoadingObservation } from "./phase-observer";
 import { renderNativeProgressNode } from "./reconciler/scrui-forms";
 
 export type LoadingStage = "init" | "launcher-panels" | "launcher-data" | "waiting" | "region-terrain"
-    | "finalizing" | "complete" | "error";
+    | "finalizing" | "launcher-stalled" | "complete" | "error";
+
+/** How long the front-end may sit in the same loading state before it is reported as stalled. */
+export const LAUNCHER_STALL_THRESHOLD_MS = 20000;
 
 /** Observable signals used to derive a loading stage. All values are observed, never guessed. */
 export interface LoadingSignals {
@@ -43,6 +46,7 @@ export const LOADING_STATUS_KEYS: Readonly<Record<LoadingStage, string>> = {
     waiting: "loadingStatusWaiting",
     "region-terrain": "loadingStatusRegionTerrain",
     finalizing: "loadingStatusFinalizing",
+    "launcher-stalled": "loadingStatusLauncherStalled",
     complete: "loadingStatusComplete",
     error: "loadingStatusError",
 };
@@ -59,6 +63,7 @@ const LOCALE_TABLE: Record<string, LocaleTable> = {
         loadingStatusWaiting: "Loading\u2026",
         loadingStatusRegionTerrain: "Preparing region terrain\u2026",
         loadingStatusFinalizing: "Finalizing\u2026",
+        loadingStatusLauncherStalled: "Waiting for the front-end\u2026 the EAWebKit timer may be stuck",
         loadingStatusComplete: "Ready",
         loadingStatusError: "Load failed",
     },
@@ -69,6 +74,7 @@ const LOCALE_TABLE: Record<string, LocaleTable> = {
         loadingStatusWaiting: "Wczytywanie\u2026",
         loadingStatusRegionTerrain: "Przygotowywanie terenu regionu\u2026",
         loadingStatusFinalizing: "Ko\u0144czenie\u2026",
+        loadingStatusLauncherStalled: "Oczekiwanie na front-end\u2026 timer EAWebKit m\u00f3g\u0142 si\u0119 zaci\u0105\u0107",
         loadingStatusComplete: "Gotowe",
         loadingStatusError: "Nie uda\u0142o si\u0119 wczyta\u0107",
     },

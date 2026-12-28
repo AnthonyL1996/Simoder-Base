@@ -531,6 +531,9 @@ export function renderDeclarativeNode(host: any, doc: Document, patchId: string,
         el = doc.createElement("div");
         if (node.tone === "scroll") {
             el.className = "simoder-panel-scroll Panel_Recessed_Background";
+            if (node && node.id) {
+                el.setAttribute("data-simoder-scroll-panel", JSON.stringify([patchId, node.id]));
+            }
         } else {
             el.className = "simoder-panel"
                 + (node.tone === "danger" ? " simoder-panel-danger Rollover_Recessed" : " BuildingRollover_Background_White");

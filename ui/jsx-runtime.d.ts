@@ -585,6 +585,11 @@ export interface NotificationIndicatorProps extends CommonProps {
 }
 
 export declare function Badge(props: BadgeProps): UiNode;
+export interface TooltipProps extends CommonProps {
+    text: string;
+    children?: UiChildren;
+}
+export declare function Tooltip(props: TooltipProps): UiNode;
 export declare function NotificationIndicator(props?: NotificationIndicatorProps): UiNode;
 export declare function Divider(props?: { id?: string; className?: string; style?: UiStyle; visible?: boolean; isVisible?: boolean }): UiNode;
 export declare const Drawable: Readonly<{

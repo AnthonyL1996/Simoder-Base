@@ -13,6 +13,7 @@ local ModInterfaces = require("./services/mod-interfaces")
 local WindowManager = require("./services/window-manager")
 local UpdaterTests = require("./updater")
 local UpdateUiTests = require("./mods-ui-updates")
+local RegionsSettingsTests = require("./regions-settings")
 
 --[[ @summary Verify opt-in, failed opens, native closes and generation transitions. ]]
 local function testWindowSessions()
@@ -118,6 +119,7 @@ return {
     onEnable = function()
         testWindowSessions()
         testModInterfacesHostGet()
+        RegionsSettingsTests.onEnable()
         UpdaterTests.onEnable()
         UpdateUiTests.onEnable()
         local queued = {}

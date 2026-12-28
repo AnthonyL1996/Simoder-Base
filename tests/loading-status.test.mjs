@@ -368,3 +368,71 @@ test("the loading slot follows its native owner without a progress change", () =
     env.sync(1);
     assert.equal(env.document.body.querySelectorAll(".simoder-slot-loading")[0].parentNode, owner);
 });
+
+test("completed launcher data batch transitions to finalizing instead of frozen 100%", () => {
+    const env = createLoadingEnv();
+    const entries = [{}, {}];
+    env.configure({
+        preloadDone: false,
+        launcher: {
+            mLoader: { mPreloadId: 1, mPreloadEntries: entries, mToPreload: [null, null] },
+        },
+    });
+    const res = env.sync(1);
+    assert.deepEqual(res.observation.loading, { visible: true, stage: "finalizing", progress: null });
+    assert.equal(env.document.body.querySelectorAll(".simoder-loading-status-percent").length, 0);
+    assert.equal(env.document.body.querySelectorAll(".simoder-progress-indeterminate").length, 1);
+});
+
+test("front-end stall detection triggers launcher-stalled after threshold and resets on stage progress", () => {
+    let fakeNow = 100000;
+    const origNow = Date.now;
+    Date.now = () => fakeNow;
+    try {
+        const env = createLoadingEnv();
+        const entries = [{}, {}];
+        env.configure({
+            preloadDone: false,
+            locale: "pl-pl",
+            launcher: {
+                mLoader: { mPreloadId: 1, mPreloadEntries: entries, mToPreload: [null, entries[1]] },
+            },
+        });
+        let res = env.sync(1);
+        assert.equal(res.observation.loading.stage, "launcher-data");
+        assert.equal(res.observation.loading.progress, 0.5);
+
+        // Advance time past 20s threshold without progress -> launcher-stalled
+        fakeNow += 20000;
+        res = env.sync(2);
+        assert.deepEqual(res.observation.loading, { visible: true, stage: "launcher-stalled", progress: null });
+        assert.equal(
+            env.document.body.querySelectorAll(".simoder-loading-status-text")[0].textContent,
+            "Oczekiwanie na front-end\u2026 timer EAWebKit m\u00f3g\u0142 si\u0119 zaci\u0105\u0107"
+        );
+        assert.equal(env.document.body.querySelectorAll(".simoder-loading-status-percent").length, 0);
+
+        // Batch finishes -> transitions to finalizing and resets stall timer
+        env.configure({
+            preloadDone: false,
+            locale: "en-us",
+            launcher: {
+                mLoader: { mPreloadId: 1, mPreloadEntries: entries, mToPreload: [null, null] },
+            },
+        });
+        fakeNow += 5000;
+        res = env.sync(3);
+        assert.deepEqual(res.observation.loading, { visible: true, stage: "finalizing", progress: null });
+
+        // Stall again in finalizing for 20s -> launcher-stalled in English
+        fakeNow += 20000;
+        res = env.sync(4);
+        assert.deepEqual(res.observation.loading, { visible: true, stage: "launcher-stalled", progress: null });
+        assert.equal(
+            env.document.body.querySelectorAll(".simoder-loading-status-text")[0].textContent,
+            "Waiting for the front-end\u2026 the EAWebKit timer may be stuck"
+        );
+    } finally {
+        Date.now = origNow;
+    }
+});

@@ -8,6 +8,7 @@ import { getUiManager } from "./scrui-adapter";
 import { isCtrlVisible } from "./scrui-utils";
 import {
     deriveLoadingStage,
+    LAUNCHER_STALL_THRESHOLD_MS,
     LoadingStage,
     LoadingSignals,
 } from "./loading-status";
@@ -259,12 +260,46 @@ export function observeCurrentViews(host: any): ViewObservation {
     if (phase === "loading") {
         const work = !signals.preloadDone && !signals.error
             ? observeLauncherLoadingWork(sim && sim.cLauncher3D) : null;
+        let stage: LoadingStage = deriveLoadingStage(signals);
+        let progress: number | null = null;
+        let activeWork: LauncherLoadingWork | null = null;
+        if (work) {
+            if (work.completed >= work.total) {
+                stage = "finalizing";
+                progress = null;
+                activeWork = null;
+            } else {
+                stage = work.stage;
+                progress = work.completed / work.total;
+                activeWork = work;
+            }
+        }
+        const frontEndPending = !signals.preloadDone && !signals.error;
+        const stallKey = frontEndPending
+            ? (activeWork ? activeWork.stage + ":" + activeWork.completed + "/" + activeWork.total : stage)
+            : null;
+        const now = Date.now();
+        if (stallKey === null) {
+            host.loadingStallKey = null;
+            host.loadingStallSinceMs = 0;
+        } else if (stallKey !== host.loadingStallKey) {
+            host.loadingStallKey = stallKey;
+            host.loadingStallSinceMs = now;
+        } else if (typeof host.loadingStallSinceMs === "number"
+            && now - host.loadingStallSinceMs >= LAUNCHER_STALL_THRESHOLD_MS) {
+            stage = "launcher-stalled";
+            progress = null;
+            activeWork = null;
+        }
         loading = {
             visible: signals.loadingScreenVisible || !signals.preloadDone,
-            stage: work ? work.stage : deriveLoadingStage(signals),
-            progress: work ? work.completed / work.total : null,
+            stage: stage,
+            progress: progress,
         };
-        if (work) { loading.work = work; }
+        if (activeWork) { loading.work = activeWork; }
+    } else {
+        host.loadingStallKey = null;
+        host.loadingStallSinceMs = 0;
     }
 
     return {

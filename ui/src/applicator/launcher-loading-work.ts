@@ -22,6 +22,7 @@ export function observeLauncherLoadingWork(launcher: any): LauncherLoadingWork |
             if (pending[i] === null) { completed += 1; }
             else if (pending[i] !== entries[i]) { return null; }
         }
+        // Keep reporting the full batch so the observer can distinguish finalizing from init.
         return { stage: "launcher-data", completed: completed, total: entries.length };
     }
     const timers = launcher.mPreloadTimers;

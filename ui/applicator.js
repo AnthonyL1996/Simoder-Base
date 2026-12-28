@@ -236,6 +236,1553 @@ function applyModifyProps(target, node) {
     }
 }
   },
+  "./anchors/drawer": function(exports, module, require) {
+"use strict";
+/**
+ * Native `scrui` palette/drawer integration for `city.drawer` and `region.drawer`.
+ *
+ * Zero DOM workarounds:
+ * - City view reuses SimCity's actual category buttons (`Layouts/Palette/CategoryButtonWithIcon2.js`
+ *   with built-in vertical divider `244289442`), actual tabbed Parks palette layout
+ *   (`0x0b074e5a!0xe99fff56.0x67771f5c`), actual subcategory pill tabs
+ *   (`Layouts/Palette/PaletteSubCategoryButton.js` inside `mSubCategoryBtnsContainer` `204052135`),
+ *   and actual tool cards (`Layouts/Palette/BuildingItemUI.js` inside `kWinIDPalettePanel` `161793066`).
+ * - Hooks on `cToolPaletteUIHandler` dispatch through a mutable `__simoderDrawerDelegate` so
+ *   HotReload always upgrades handlers cleanly without stale closures.
+ * - Region view reuses `Layouts/Region/DataLayerbutton2.js` and `mContextPanelContainer`.
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.syncNativeDrawerSlots = syncNativeDrawerSlots;
+exports.cleanupNativeDrawerSlots = cleanupNativeDrawerSlots;
+var index_1 = require("../custom/index");
+var patch_events_1 = require("../patch-events");
+var scrui_adapter_1 = require("../scrui-adapter");
+var scrui_utils_1 = require("../scrui-utils");
+var CITY_CATEGORY_LAYOUT = "Layouts/Palette/CategoryButtonWithIcon2.js";
+var CITY_SUBCATEGORY_LAYOUT = "Layouts/Palette/PaletteSubCategoryButton.js";
+var CITY_TOOL_CARD_LAYOUT = "Layouts/Palette/BuildingItemUI.js";
+var CITY_DIVIDER_CONTROL_ID = 244289442;
+var CITY_BTN_CATEGORY_DEFAULT = 161711552;
+var CITY_BTN_CATEGORY_ON_DEFAULT = 228930836;
+var CITY_BTN_SUBCATEGORY_DEFAULT = 204051110;
+var CITY_TXT_SUBCAT_ON_DEFAULT = 230397837;
+var CITY_TXT_SUBCAT_OFF_DEFAULT = 230397836;
+var CITY_SUBCAT_CONTAINER_WRAP_ID = 215780043;
+var CITY_PAGING_CONTAINER_DEFAULT = 213112837;
+var CITY_PALETTE_PANEL_STRIP_DEFAULT = 161793066;
+var CITY_BTN_SELECT_TOOL_DEFAULT = 158753137;
+var CITY_WIN_TOOL_ICON_DEFAULT = 158840632;
+var CITY_WIN_UNLOCK_DEFAULT = 219781060;
+var CITY_WIN_DLC_UNLOCK_ID = 263666682;
+var CITY_ANIM_MOUSEOVER_ID = 245429366;
+var CITY_TXT_CATEGORY_NAME_DEFAULT = 250208043;
+var CITY_INFO_CONTAINER_ID = 185017193;
+var CITY_LAYER_TOGGLE_CONTAINER_ID = 186757736;
+var CITY_SIM_ICON_WINDOW_ID = 247683512;
+var CITY_SUBPANEL_MIDDLE_ID = 239812222;
+var CITY_CLOSE_BUTTON_ID = 240419369;
+var SIDE_PANEL_EXTRA_H = 52;
+var CITY_DEFAULT_GROUP_GAP = 14;
+var CITY_RIBBON_CLEARANCE_PX = 4;
+var CITY_MOD_CATEGORY_ID_BASE = 0x7F000000;
+var MOD_SUBCATEGORY_GROUP_ID = 0x7F000001;
+var MOD_TOOL_ID_BASE = 0x7E000000;
+// Native tabbed Parks palette layout (`0x0b074e5a!0xe99fff56.0x67771f5c`).
+var PARKS_PALETTE_GROUP = 0x0b074e5a;
+var PARKS_PALETTE_INSTANCE = 0xE99FFF56;
+var PARKS_PALETTE_TYPE = 0x67771f5c;
+// Vanilla-only Parks chrome hidden while a mod category is active and restored on close/switch.
+var VANILLA_CHROME_IDS = [
+    185017193, // kWinInfoContainer ("Visitors per day" box)
+    248042660, // kBtnSearch (magnifying glass)
+    245272264, // InfoButton
+    230828025, // PaletteContextualInfo
+    250344888, // kWinIDRoadToolContainer
+    239814192, // kWinRoadButtonContainer
+];
+// Lock/upgrade/region badges hidden on custom tool cards (`BuildingItemUI.js`).
+var TOOL_CARD_BADGE_IDS = [
+    200667583, // kWinToolLockIcon
+    253379202, // kWinToolBetaLockIcon
+    266062463, // kWinIDToolUnlockInRegionIcon
+    247609078, // upgrade button overlay (blocks clicks if visible)
+    247609107, // upgrade available
+    246486429, // kWinUpgradeProgressGroup
+    250188623, // kWinPaletteRolloverPlacedText
+    270927864, // kCtrlFututreItemBG
+];
+var REGION_LAYER_LAYOUT = "Layouts/Region/DataLayerbutton2.js";
+var REGION_EP_CONTAINER_ID = 271437545;
+var REGION_BTN_DEFAULT = 235173108;
+var REGION_ICON_NORMAL_DEFAULT = 235173109;
+var REGION_ICON_NORMAL_ON_DEFAULT = 235173110;
+var REGION_ICON_CRITICAL_DEFAULT = 235173111;
+var REGION_DEFAULT_GROUP_GAP = 12;
+function fnv1aHash(text) {
+    var h = 2166136261;
+    for (var i = 0; i < text.length; i += 1) {
+        h ^= text.charCodeAt(i);
+        h = (h * 16777619) >>> 0;
+    }
+    return h >>> 0;
+}
+function syntheticCategoryId(groupId) {
+    return (CITY_MOD_CATEGORY_ID_BASE + (fnv1aHash("cat:" + groupId) & 0x00FFFFFF)) >>> 0;
+}
+function syntheticSubCategoryId(groupId, subId) {
+    return (MOD_TOOL_ID_BASE + (fnv1aHash("sub:" + groupId + ":" + subId) & 0x00FFFFFF)) >>> 0;
+}
+function syntheticToolId(groupId, subId, itemId) {
+    return (MOD_TOOL_ID_BASE + (fnv1aHash("tool:" + groupId + ":" + subId + ":" + itemId) & 0x00FFFFFF)) >>> 0;
+}
+function escapeXml(value) {
+    return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+function isImagePath(icon) {
+    if (!icon) {
+        return false;
+    }
+    var lower = icon.toLowerCase();
+    return lower.indexOf(".png") !== -1
+        || lower.indexOf(".svg") !== -1
+        || lower.indexOf("/") !== -1
+        || lower.indexOf("data:") === 0;
+}
+function buildTextIconDataUri(text, color) {
+    var label = escapeXml(String(text || "M").slice(0, 3));
+    var fontSize = label.length >= 3 ? 11 : (label.length === 2 ? 13 : 15);
+    var svg = "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>"
+        + "<text x='16' y='21' text-anchor='middle' font-family='Arial,Helvetica,sans-serif' "
+        + "font-size='" + fontSize + "' font-weight='bold' fill='" + color + "'>"
+        + label
+        + "</text></svg>";
+    return "data:image/svg+xml," + encodeURIComponent(svg);
+}
+function resolveIconUrls(icon) {
+    if (isImagePath(icon)) {
+        return { normal: icon, active: icon };
+    }
+    return {
+        normal: buildTextIconDataUri(icon, "#2c4e72"),
+        active: buildTextIconDataUri(icon, "#ffffff"),
+    };
+}
+function resolveToolCardImage(item) {
+    var icon = item && typeof item.icon === "string" ? item.icon : "";
+    if (isImagePath(icon)) {
+        return icon;
+    }
+    var title = escapeXml(String((item && item.label) || (item && item.id) || "Tool").slice(0, 12));
+    var sublabelRaw = (item && typeof item.text === "string" && item.text.length > 0)
+        ? item.text
+        : (item && item.sublabel ? String(item.sublabel) : "");
+    var sublabel = sublabelRaw ? escapeXml(sublabelRaw.slice(0, 12)) : "";
+    var accent = item && item.active === true ? "#1ebcff" : "#3a6ea5";
+    var bgTop = item && item.active === true ? "#eaf8ff" : "#f6f9fc";
+    var bgBot = item && item.active === true ? "#cdeeff" : "#dfe8f2";
+    var glyph = icon ? escapeXml(icon.slice(0, 3)) : "";
+    var svg = "<svg xmlns='http://www.w3.org/2000/svg' width='96' height='72' viewBox='0 0 96 72'>"
+        + "<defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'>"
+        + "<stop offset='0%' stop-color='" + bgTop + "'/>"
+        + "<stop offset='100%' stop-color='" + bgBot + "'/>"
+        + "</linearGradient></defs>"
+        + "<rect x='4' y='6' width='88' height='60' rx='6' fill='url(#g)' stroke='" + accent + "' stroke-width='2'/>"
+        + (glyph
+            ? "<text x='48' y='30' text-anchor='middle' font-family='Arial,Helvetica,sans-serif' font-size='15' font-weight='bold' fill='" + accent + "'>" + glyph + "</text>"
+            : "")
+        + "<text x='48' y='" + (glyph ? (sublabel ? 46 : 50) : (sublabel ? 33 : 41)) + "' text-anchor='middle' font-family='Arial,Helvetica,sans-serif' font-size='12' font-weight='bold' fill='#1e3d5c'>" + title + "</text>"
+        + (sublabel
+            ? "<text x='48' y='" + (glyph ? 60 : 51) + "' text-anchor='middle' font-family='Arial,Helvetica,sans-serif' font-size='11' fill='#4a6d8c'>" + sublabel + "</text>"
+            : "")
+        + "</svg>";
+    return "data:image/svg+xml," + encodeURIComponent(svg);
+}
+function stripBaseNamespace(raw) {
+    var prefix = "simoder.base.";
+    return raw.indexOf(prefix) === 0 ? raw.slice(prefix.length) : raw;
+}
+function parseGroupIdFromPatch(patch, viewPrefix) {
+    var node = patch && patch.node;
+    if (node && typeof node.groupId === "string" && node.groupId.length > 0) {
+        return node.groupId;
+    }
+    var candidates = [
+        stripBaseNamespace(String((patch && patch.patchId) || "")),
+        String((node && node.id) || ""),
+    ];
+    var catPrefix = "drawer-cat-" + viewPrefix + "-";
+    var subPrefix = "drawer-submenu-" + viewPrefix + "-";
+    var sidePrefix = "drawer-side-" + viewPrefix + "-";
+    for (var i = 0; i < candidates.length; i += 1) {
+        var rawId = candidates[i];
+        if (rawId.indexOf(catPrefix) === 0) {
+            return rawId.slice(catPrefix.length);
+        }
+        if (rawId.indexOf(subPrefix) === 0) {
+            return rawId.slice(subPrefix.length);
+        }
+        if (rawId.indexOf(sidePrefix) === 0) {
+            return rawId.slice(sidePrefix.length);
+        }
+    }
+    return candidates[0] || candidates[1];
+}
+function getPatchRole(patch, viewPrefix) {
+    var node = patch && patch.node;
+    if (node && node.drawerRole === "category") {
+        return "category";
+    }
+    if (node && node.drawerRole === "submenu") {
+        return "submenu";
+    }
+    if (node && node.drawerRole === "side") {
+        return "side";
+    }
+    var candidates = [
+        stripBaseNamespace(String((patch && patch.patchId) || "")),
+        String((node && node.id) || ""),
+    ];
+    for (var i = 0; i < candidates.length; i += 1) {
+        var rawId = candidates[i];
+        if (rawId.indexOf("drawer-cat-" + viewPrefix + "-") === 0) {
+            return "category";
+        }
+        if (rawId.indexOf("drawer-side-" + viewPrefix + "-") === 0) {
+            return "side";
+        }
+        if (rawId.indexOf("drawer-submenu-" + viewPrefix + "-") === 0) {
+            return "submenu";
+        }
+    }
+    return "submenu";
+}
+function collectGroupPairs(activePatches, slotName, viewPrefix) {
+    var map = Object.create(null);
+    var list = [];
+    for (var i = 0; i < activePatches.length; i += 1) {
+        var p = activePatches[i];
+        if (!p || p.slot !== slotName) {
+            continue;
+        }
+        var groupId = parseGroupIdFromPatch(p, viewPrefix);
+        if (!groupId) {
+            continue;
+        }
+        var pair = map[groupId];
+        if (!pair) {
+            pair = {
+                groupId: groupId,
+                priority: typeof p.priority === "number" ? p.priority : 100,
+                categoryPatch: null,
+                submenuPatch: null,
+                sidePanelPatch: null,
+            };
+            map[groupId] = pair;
+            list.push(pair);
+        }
+        var role = getPatchRole(p, viewPrefix);
+        if (role === "category") {
+            pair.categoryPatch = p;
+            if (typeof p.priority === "number") {
+                pair.priority = p.priority;
+            }
+        }
+        else if (role === "side") {
+            pair.sidePanelPatch = p;
+        }
+        else {
+            pair.submenuPatch = p;
+        }
+    }
+    list.sort(function (a, b) {
+        if (a.priority !== b.priority) {
+            return a.priority - b.priority;
+        }
+        return a.groupId < b.groupId ? -1 : (a.groupId > b.groupId ? 1 : 0);
+    });
+    return list;
+}
+function getSimcityGlobal() {
+    return typeof window !== "undefined" ? window.simcity : null;
+}
+function getPlayForwardAnimConst() {
+    var scrui = (0, scrui_utils_1.getScrui)();
+    if (scrui && scrui.cAnimation && typeof scrui.cAnimation.kPlayForward === "number") {
+        return scrui.cAnimation.kPlayForward;
+    }
+    return 1;
+}
+function getPlayReverseAnimConst() {
+    var scrui = (0, scrui_utils_1.getScrui)();
+    if (scrui && scrui.cAnimation && typeof scrui.cAnimation.kPlayReverse === "number") {
+        return scrui.cAnimation.kPlayReverse;
+    }
+    return -1;
+}
+function emitDrawerAction(host, entry, action) {
+    if (typeof entry.emit === "function") {
+        entry.emit(host, entry.categoryPatchId, action, entry.groupId, null);
+    }
+}
+function saveOriginalGeometry(ctrl) {
+    if (!ctrl) {
+        return;
+    }
+    if (typeof ctrl.__simoderOrigWidth !== "number") {
+        ctrl.__simoderOrigWidth = typeof ctrl.mWidth === "number" ? ctrl.mWidth : 0;
+    }
+    if (typeof ctrl.__simoderOrigLeft !== "number") {
+        ctrl.__simoderOrigLeft = typeof ctrl.mLeft === "number" ? ctrl.mLeft : 0;
+    }
+    if (typeof ctrl.__simoderOrigTop !== "number") {
+        ctrl.__simoderOrigTop = typeof ctrl.mTop === "number" ? ctrl.mTop : 0;
+    }
+    if (typeof ctrl.__simoderOrigHeight !== "number") {
+        ctrl.__simoderOrigHeight = typeof ctrl.mHeight === "number" ? ctrl.mHeight : 0;
+    }
+}
+function restoreOriginalGeometry(ctrl) {
+    if (!ctrl || typeof ctrl.__simoderOrigWidth !== "number" || typeof ctrl.SetPosition !== "function") {
+        return;
+    }
+    ctrl.SetPosition(ctrl.__simoderOrigLeft, ctrl.__simoderOrigTop, ctrl.__simoderOrigWidth, ctrl.__simoderOrigHeight);
+}
+function measureCityViewRibbonRightEdge(doc) {
+    if (!doc || typeof doc.querySelectorAll !== "function") {
+        return null;
+    }
+    var candidates = doc.querySelectorAll(".cWindow");
+    for (var i = 0; i < candidates.length; i += 1) {
+        var el = candidates[i];
+        if (!el || typeof el.getBoundingClientRect !== "function") {
+            continue;
+        }
+        var rect = el.getBoundingClientRect();
+        if (rect.left > 24 || rect.width < 150 || rect.width > 260 || rect.height < 90 || rect.height > 180) {
+            continue;
+        }
+        var text = typeof el.textContent === "string" ? el.textContent : "";
+        if (text.indexOf("City") !== -1 && text.indexOf("Region") !== -1) {
+            return Math.round(rect.left + rect.width);
+        }
+    }
+    return null;
+}
+function measureVanillaRow(container, defaultGap) {
+    var children = container && Array.isArray(container.mChildren) ? container.mChildren : [];
+    var vanilla = [];
+    for (var i = 0; i < children.length; i += 1) {
+        var c = children[i];
+        if (!c || c.__simoderModCategory === true) {
+            continue;
+        }
+        var left = typeof c.mLeft === "number" ? c.mLeft : 0;
+        var width = typeof c.mWidth === "number" ? c.mWidth : 0;
+        if (width <= 0) {
+            continue;
+        }
+        vanilla.push({ left: left, right: left + width, width: width });
+    }
+    if (vanilla.length === 0) {
+        return {
+            lastRight: typeof container.__simoderOrigWidth === "number" ? container.__simoderOrigWidth : 0,
+            groupGap: defaultGap,
+        };
+    }
+    vanilla.sort(function (a, b) {
+        return a.left - b.left;
+    });
+    var last = vanilla[vanilla.length - 1];
+    var groupGap = defaultGap;
+    if (vanilla.length >= 2) {
+        var prev = vanilla[vanilla.length - 2];
+        var diff = Math.round(last.left - prev.right);
+        if (diff > 2 && diff < 64) {
+            groupGap = diff;
+        }
+    }
+    return { lastRight: last.right, groupGap: groupGap };
+}
+function setCityCategoryButtonVisibility(entry, active) {
+    if (entry.btnOn && typeof entry.btnOn.SetVisibility === "function") {
+        entry.btnOn.SetVisibility(active);
+    }
+    if (entry.btn && typeof entry.btn.SetVisibility === "function") {
+        entry.btn.SetVisibility(!active);
+    }
+}
+function getSubcategoriesForPair(pair) {
+    var subNode = pair && pair.submenuPatch && pair.submenuPatch.node;
+    if (!subNode) {
+        return [];
+    }
+    if (Array.isArray(subNode.tabs) && subNode.tabs.length > 0) {
+        return subNode.tabs;
+    }
+    if (Array.isArray(subNode.subcategories) && subNode.subcategories.length > 0) {
+        return subNode.subcategories;
+    }
+    return [];
+}
+function getActiveSubcategoryId(state, pair) {
+    var subs = getSubcategoriesForPair(pair);
+    if (subs.length === 0) {
+        return null;
+    }
+    var remembered = state.activeSubByGroupId[pair.groupId];
+    if (remembered) {
+        for (var i = 0; i < subs.length; i += 1) {
+            if (String(subs[i].id) === String(remembered)) {
+                return String(subs[i].id);
+            }
+        }
+    }
+    var subNode = pair.submenuPatch && pair.submenuPatch.node;
+    var preferred = subNode && (subNode.value || subNode.activeSubcategoryId);
+    if (preferred) {
+        for (var i = 0; i < subs.length; i += 1) {
+            if (String(subs[i].id) === String(preferred)) {
+                return String(subs[i].id);
+            }
+        }
+    }
+    return String(subs[0].id);
+}
+function getItemsForActiveSubcategory(pair, activeSubId) {
+    var subs = getSubcategoriesForPair(pair);
+    if (subs.length > 0) {
+        for (var i = 0; i < subs.length; i += 1) {
+            if (String(subs[i].id) === String(activeSubId)) {
+                return Array.isArray(subs[i].items) ? subs[i].items : [];
+            }
+        }
+        return Array.isArray(subs[0].items) ? subs[0].items : [];
+    }
+    var subNode = pair.submenuPatch && pair.submenuPatch.node;
+    return (subNode && Array.isArray(subNode.items)) ? subNode.items : [];
+}
+function trackHiddenCtrl(state, ctrl) {
+    if (!ctrl || typeof ctrl.SetVisibility !== "function") {
+        return;
+    }
+    if (!Array.isArray(state.hiddenChrome)) {
+        state.hiddenChrome = [];
+    }
+    for (var j = 0; j < state.hiddenChrome.length; j += 1) {
+        if (state.hiddenChrome[j].ctrl === ctrl) {
+            return;
+        }
+    }
+    state.hiddenChrome.push({ ctrl: ctrl, prevVisible: ctrl.mIsVisible !== false });
+}
+function trackAdjustedGeometry(state, ctrl) {
+    if (!ctrl || typeof ctrl.SetPosition !== "function") {
+        return;
+    }
+    if (!Array.isArray(state.adjustedChrome)) {
+        state.adjustedChrome = [];
+    }
+    for (var j = 0; j < state.adjustedChrome.length; j += 1) {
+        if (state.adjustedChrome[j].ctrl === ctrl) {
+            return;
+        }
+    }
+    state.adjustedChrome.push({
+        ctrl: ctrl,
+        left: typeof ctrl.mLeft === "number" ? ctrl.mLeft : 0,
+        top: typeof ctrl.mTop === "number" ? ctrl.mTop : 0,
+        width: typeof ctrl.mWidth === "number" ? ctrl.mWidth : 0,
+        height: typeof ctrl.mHeight === "number" ? ctrl.mHeight : 0,
+    });
+}
+function hideVanillaPaletteChrome(state, panelLayout, advisorIcon, hasSidePanel) {
+    if (!panelLayout || typeof panelLayout.FindControlByID !== "function") {
+        return;
+    }
+    for (var i = 0; i < VANILLA_CHROME_IDS.length; i += 1) {
+        var id = VANILLA_CHROME_IDS[i];
+        if (hasSidePanel && id === CITY_INFO_CONTAINER_ID) {
+            continue;
+        }
+        var ctrl = panelLayout.FindControlByID(id);
+        if (ctrl && typeof ctrl.SetVisibility === "function") {
+            trackHiddenCtrl(state, ctrl);
+            ctrl.SetVisibility(false);
+        }
+    }
+    if (hasSidePanel) {
+        var infoCtrl = panelLayout.FindControlByID(CITY_INFO_CONTAINER_ID);
+        if (infoCtrl && typeof infoCtrl.SetVisibility === "function") {
+            infoCtrl.SetVisibility(true);
+        }
+        var layerCtrl = panelLayout.FindControlByID(CITY_LAYER_TOGGLE_CONTAINER_ID);
+        if (layerCtrl && typeof layerCtrl.SetVisibility === "function") {
+            trackHiddenCtrl(state, layerCtrl);
+            layerCtrl.SetVisibility(false);
+        }
+    }
+    var simIcon = panelLayout.FindControlByID(CITY_SIM_ICON_WINDOW_ID);
+    if (simIcon) {
+        trackHiddenCtrl(state, simIcon);
+        if (advisorIcon && isImagePath(advisorIcon)) {
+            if (typeof simIcon.SetWindowImage === "function") {
+                simIcon.SetWindowImage(advisorIcon);
+            }
+            if (typeof simIcon.SetVisibility === "function") {
+                simIcon.SetVisibility(true);
+            }
+        }
+        else if (typeof simIcon.SetVisibility === "function") {
+            simIcon.SetVisibility(false);
+        }
+    }
+}
+function detachSidePanelHost(state) {
+    if (!state || !state.sidePanelHostEl) {
+        return;
+    }
+    var el = state.sidePanelHostEl;
+    if (el.parentNode && typeof el.parentNode.removeChild === "function") {
+        el.parentNode.removeChild(el);
+    }
+    el.__simoderSideSig = "";
+}
+function mountOrUpdateSidePanel(host, doc, handler, state, pair) {
+    var sidePatch = pair && pair.sidePanelPatch;
+    if (!sidePatch || !sidePatch.node || typeof state.renderChild !== "function") {
+        detachSidePanelHost(state);
+        return;
+    }
+    var panelLayout = handler && handler.mPanelLayout;
+    var infoCtrl = panelLayout && typeof panelLayout.FindControlByID === "function"
+        ? panelLayout.FindControlByID(CITY_INFO_CONTAINER_ID)
+        : null;
+    var parentEl = infoCtrl && infoCtrl.mRootElement ? infoCtrl.mRootElement : null;
+    if (!parentEl) {
+        return;
+    }
+    if (!state.sidePanelHostEl) {
+        var el = doc.createElement("div");
+        el.className = "simoder-drawer-sidepanel";
+        el.setAttribute("data-simoder-drawer-sidepanel", "1");
+        state.sidePanelHostEl = el;
+    }
+    var hostEl = state.sidePanelHostEl;
+    if (hostEl.parentNode !== parentEl) {
+        parentEl.appendChild(hostEl);
+    }
+    var sig = String(sidePatch.patchId) + ":" + JSON.stringify(sidePatch.node);
+    if (hostEl.__simoderSideSig === sig) {
+        return;
+    }
+    while (hostEl.firstChild) {
+        hostEl.removeChild(hostEl.firstChild);
+    }
+    var rendered = state.renderChild(sidePatch.patchId, sidePatch.node, (0, patch_events_1.eventsForGeneration)(sidePatch.ownerGeneration));
+    if (rendered) {
+        hostEl.appendChild(rendered);
+    }
+    hostEl.__simoderSideSig = sig;
+    if (typeof index_1.syncCustomLayouts === "function") {
+        (0, index_1.syncCustomLayouts)(host, doc);
+    }
+}
+function expandSidePanelAndHideRecessedBar(state, panelLayout) {
+    if (!panelLayout || typeof panelLayout.FindControlByID !== "function") {
+        return;
+    }
+    var infoCtrl = panelLayout.FindControlByID(CITY_INFO_CONTAINER_ID);
+    if (infoCtrl) {
+        var stack = [infoCtrl];
+        while (stack.length > 0) {
+            var node = stack.pop();
+            if (!node) {
+                continue;
+            }
+            var w = typeof node.mWidth === "number" ? node.mWidth : 0;
+            var h = typeof node.mHeight === "number" ? node.mHeight : 0;
+            if (node !== infoCtrl) {
+                if (w >= 280 && h >= 100 && h <= 140 && typeof node.SetPosition === "function") {
+                    trackAdjustedGeometry(state, node);
+                    node.SetPosition(node.mLeft, node.mTop - SIDE_PANEL_EXTRA_H, w, h + SIDE_PANEL_EXTRA_H);
+                }
+                else if (w >= 40 && w <= 80 && h >= 90 && h <= 130 && typeof node.SetVisibility === "function") {
+                    trackHiddenCtrl(state, node);
+                    node.SetVisibility(false);
+                }
+            }
+            if (Array.isArray(node.mChildren)) {
+                for (var i = 0; i < node.mChildren.length; i += 1) {
+                    stack.push(node.mChildren[i]);
+                }
+            }
+        }
+    }
+    var subPanelMiddle = panelLayout.FindControlByID(CITY_SUBPANEL_MIDDLE_ID);
+    if (subPanelMiddle && Array.isArray(subPanelMiddle.mChildren)) {
+        for (var i = 0; i < subPanelMiddle.mChildren.length; i += 1) {
+            var child = subPanelMiddle.mChildren[i];
+            if (!child || typeof child.SetPosition !== "function") {
+                continue;
+            }
+            var hasClose = child.FindControlByID && child.FindControlByID(CITY_CLOSE_BUTTON_ID);
+            if (hasClose) {
+                trackAdjustedGeometry(state, child);
+                child.SetPosition(child.mLeft, child.mTop - SIDE_PANEL_EXTRA_H, child.mWidth, child.mHeight);
+            }
+            else if (typeof child.mTop === "number" && typeof child.mHeight === "number" && child.mTop < -40 && child.mHeight > 50) {
+                trackAdjustedGeometry(state, child);
+                child.SetPosition(child.mLeft, child.mTop - SIDE_PANEL_EXTRA_H, child.mWidth, child.mHeight + SIDE_PANEL_EXTRA_H);
+            }
+        }
+    }
+}
+function adjustCloseTabToCompactHeight(state, panelLayout) {
+    if (!panelLayout || typeof panelLayout.FindControlByID !== "function") {
+        return;
+    }
+    var subPanelMiddle = panelLayout.FindControlByID(CITY_SUBPANEL_MIDDLE_ID);
+    if (!subPanelMiddle || !Array.isArray(subPanelMiddle.mChildren)) {
+        return;
+    }
+    for (var i = 0; i < subPanelMiddle.mChildren.length; i += 1) {
+        var child = subPanelMiddle.mChildren[i];
+        if (!child || typeof child.SetPosition !== "function") {
+            continue;
+        }
+        var hasClose = child.FindControlByID && child.FindControlByID(CITY_CLOSE_BUTTON_ID);
+        if (hasClose) {
+            trackAdjustedGeometry(state, child);
+            child.SetPosition(child.mLeft, -31, child.mWidth, child.mHeight);
+        }
+        else if (typeof child.mTop === "number" && typeof child.mHeight === "number" && child.mTop < -40 && child.mHeight > 50) {
+            trackAdjustedGeometry(state, child);
+            child.SetPosition(child.mLeft, -34, child.mWidth, 34);
+        }
+    }
+}
+function restoreVanillaPaletteChrome(state) {
+    if (!state) {
+        return;
+    }
+    if (Array.isArray(state.hiddenChrome)) {
+        for (var i = 0; i < state.hiddenChrome.length; i += 1) {
+            var rec = state.hiddenChrome[i];
+            if (rec && rec.ctrl && typeof rec.ctrl.SetVisibility === "function") {
+                rec.ctrl.SetVisibility(rec.prevVisible);
+            }
+        }
+        state.hiddenChrome = [];
+    }
+    if (Array.isArray(state.adjustedChrome)) {
+        for (var i = 0; i < state.adjustedChrome.length; i += 1) {
+            var rec = state.adjustedChrome[i];
+            if (rec && rec.ctrl && typeof rec.ctrl.SetPosition === "function") {
+                rec.ctrl.SetPosition(rec.left, rec.top, rec.width, rec.height);
+            }
+        }
+        state.adjustedChrome = [];
+    }
+}
+function populateNativeSubcategories(state, handler, mgr, simcity, pair, activeSubId) {
+    state.subCatById = Object.create(null);
+    var panelLayout = handler.mPanelLayout;
+    var subWrap = panelLayout && typeof panelLayout.FindControlByID === "function"
+        ? panelLayout.FindControlByID(CITY_SUBCAT_CONTAINER_WRAP_ID)
+        : null;
+    var container = handler.mSubCategoryBtnsContainer;
+    if (!container) {
+        return;
+    }
+    if (typeof container.DestroyChildren === "function") {
+        container.DestroyChildren();
+    }
+    var subs = getSubcategoriesForPair(pair);
+    if (subWrap && typeof subWrap.SetVisibility === "function") {
+        subWrap.SetVisibility(subs.length > 0);
+    }
+    if (subs.length === 0) {
+        handler.mSelectedSubCategoryButton = null;
+        return;
+    }
+    var btnSubId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kBtnSubCategory)
+        || CITY_BTN_SUBCATEGORY_DEFAULT;
+    var txtOnId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kTxtCategoryTextOn)
+        || CITY_TXT_SUBCAT_ON_DEFAULT;
+    var txtOffId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kTxtCategoryTextOff)
+        || CITY_TXT_SUBCAT_OFF_DEFAULT;
+    var unlockId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kWinUnlockContainer)
+        || CITY_WIN_UNLOCK_DEFAULT;
+    var parentCtrl = container.mParentControl;
+    for (var i = 0; i < subs.length; i += 1) {
+        var sub = subs[i];
+        var tab = mgr.LoadAndCacheLayout(CITY_SUBCATEGORY_LAYOUT, container);
+        if (!tab) {
+            continue;
+        }
+        var tabW = typeof tab.mWidth === "number" ? tab.mWidth : 90;
+        var tabH = typeof tab.mHeight === "number" ? tab.mHeight : 21;
+        if (parentCtrl && typeof parentCtrl.SetWidth === "function") {
+            parentCtrl.SetWidth(tabW * subs.length - 2);
+        }
+        if (typeof tab.SetPosition === "function") {
+            tab.SetPosition(i * tabW, 0, tabW, tabH);
+        }
+        var subBtn = tab.FindControlByID ? tab.FindControlByID(btnSubId) : null;
+        var subCatId = syntheticSubCategoryId(pair.groupId, String(sub.id));
+        if (subBtn) {
+            subBtn.mUserData = subCatId;
+            tab.button = subBtn;
+            var isActive = String(sub.id) === String(activeSubId);
+            if (typeof subBtn.SetSelected === "function") {
+                subBtn.SetSelected(isActive);
+            }
+            if (isActive) {
+                handler.mSelectedSubCategoryButton = subBtn;
+            }
+            var unlockWin = tab.FindControlByID ? tab.FindControlByID(unlockId) : null;
+            subBtn.mUnlockWindowContainer = unlockWin;
+            if (unlockWin && typeof unlockWin.SetVisibility === "function") {
+                unlockWin.SetVisibility(false);
+            }
+            var textOn = tab.FindControlByID ? tab.FindControlByID(txtOnId) : null;
+            var textOff = tab.FindControlByID ? tab.FindControlByID(txtOffId) : null;
+            subBtn.buttonTextOn = textOn;
+            subBtn.buttonTextOff = textOff;
+            if (textOn && typeof textOn.SetRawText === "function") {
+                textOn.SetRawText(String(sub.label || sub.id));
+            }
+            if (textOff && typeof textOff.SetRawText === "function") {
+                textOff.SetRawText(String(sub.label || sub.id));
+            }
+            state.subCatById[subCatId] = { groupId: pair.groupId, subId: String(sub.id), btn: subBtn };
+        }
+    }
+}
+function populateNativeToolCards(state, handler, mgr, simcity, pair, activeSubId) {
+    state.toolById = Object.create(null);
+    if (typeof handler.ClearPanel === "function") {
+        handler.ClearPanel();
+    }
+    var panelLayout = handler.mPanelLayout;
+    if (!panelLayout || typeof panelLayout.FindControlByID !== "function") {
+        return;
+    }
+    var pagingId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kWinIDPagingSystemContainer)
+        || CITY_PAGING_CONTAINER_DEFAULT;
+    var pagingCtrl = panelLayout.FindControlByID(pagingId);
+    if (pagingCtrl && typeof pagingCtrl.SetVisibility === "function") {
+        pagingCtrl.SetVisibility(true);
+    }
+    var stripId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kWinIDPalettePanel)
+        || CITY_PALETTE_PANEL_STRIP_DEFAULT;
+    var palettePanel = panelLayout.FindControlByID(stripId);
+    if (!palettePanel) {
+        return;
+    }
+    var scrollParent = palettePanel.mParentControl || palettePanel;
+    var items = getItemsForActiveSubcategory(pair, activeSubId);
+    var selectBtnId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kBtnIDSelectTool)
+        || CITY_BTN_SELECT_TOOL_DEFAULT;
+    var iconId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kWinIDToolIcon)
+        || CITY_WIN_TOOL_ICON_DEFAULT;
+    var unlockId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kWinUnlockContainer)
+        || CITY_WIN_UNLOCK_DEFAULT;
+    handler.mToolButtons = [];
+    handler.mToolUnlockInfoArray = {};
+    handler.mSelectedToolButton = null;
+    var perPage = 4;
+    var totalPages = 1;
+    var subPatch = pair.submenuPatch;
+    var subPatchId = subPatch ? String(subPatch.patchId) : pair.groupId;
+    var ownerGen = subPatch ? subPatch.ownerGeneration : 1;
+    for (var r = 0; r < items.length; r += 1) {
+        var item = items[r];
+        var card = mgr.LoadAndCacheLayout(CITY_TOOL_CARD_LAYOUT, palettePanel);
+        if (!card) {
+            continue;
+        }
+        var cardW = typeof card.mWidth === "number" && card.mWidth > 0 ? card.mWidth : 96;
+        var cardH = typeof card.mHeight === "number" && card.mHeight > 0 ? card.mHeight : 92;
+        var parentW = typeof scrollParent.mWidth === "number" && scrollParent.mWidth > 0 ? scrollParent.mWidth : 390;
+        var panelH = typeof palettePanel.mHeight === "number" && palettePanel.mHeight > 0 ? palettePanel.mHeight : 92;
+        perPage = Math.max(1, Math.floor(parentW / cardW));
+        var page = Math.floor(r / perPage);
+        if (typeof card.SetPosition === "function") {
+            card.SetPosition((r % perPage) * cardW + page * parentW, panelH - cardH, cardW, cardH);
+        }
+        if (typeof card.SetVisibility === "function") {
+            card.SetVisibility(r < perPage);
+        }
+        totalPages = Math.max(totalPages, page + 1);
+        if (typeof card.FindControlByID === "function") {
+            for (var b = 0; b < TOOL_CARD_BADGE_IDS.length; b += 1) {
+                var badge = card.FindControlByID(TOOL_CARD_BADGE_IDS[b]);
+                if (badge && typeof badge.SetVisibility === "function") {
+                    badge.SetVisibility(false);
+                }
+            }
+        }
+        var toolBtn = card.FindControlByID ? card.FindControlByID(selectBtnId) : null;
+        if (!toolBtn) {
+            continue;
+        }
+        var toolId = syntheticToolId(pair.groupId, String(activeSubId || "default"), String(item.id || r));
+        toolBtn.mUserData = toolId;
+        toolBtn.mUnlockWindowContainer = card.FindControlByID ? card.FindControlByID(unlockId) : null;
+        if (toolBtn.mUnlockWindowContainer && typeof toolBtn.mUnlockWindowContainer.SetVisibility === "function") {
+            toolBtn.mUnlockWindowContainer.SetVisibility(false);
+        }
+        toolBtn.mDLCUnlockWindowContainer = card.FindControlByID ? card.FindControlByID(CITY_WIN_DLC_UNLOCK_ID) : null;
+        if (toolBtn.mDLCUnlockWindowContainer && typeof toolBtn.mDLCUnlockWindowContainer.SetVisibility === "function") {
+            toolBtn.mDLCUnlockWindowContainer.SetVisibility(false);
+        }
+        toolBtn.mMouseOverAnim = card.FindAnimationByID ? card.FindAnimationByID(CITY_ANIM_MOUSEOVER_ID) : null;
+        var iconCtrl = (toolBtn.FindControlByID && toolBtn.FindControlByID(iconId))
+            || (card.FindControlByID && card.FindControlByID(iconId));
+        if (iconCtrl && typeof iconCtrl.SetWindowImage === "function") {
+            iconCtrl.SetWindowImage(resolveToolCardImage(item));
+        }
+        var disabled = item.disabled === true;
+        if (typeof card.SetIgnoreMouse === "function") {
+            card.SetIgnoreMouse(false);
+        }
+        if (typeof toolBtn.SetIgnoreMouse === "function") {
+            toolBtn.SetIgnoreMouse(false);
+        }
+        if (typeof toolBtn.SetOpacity === "function") {
+            toolBtn.SetOpacity(disabled ? 0.5 : 1);
+        }
+        if (typeof toolBtn.SetEnabled === "function") {
+            toolBtn.SetEnabled(!disabled);
+        }
+        if (item.active === true) {
+            if (typeof toolBtn.SetSelected === "function") {
+                toolBtn.SetSelected(true);
+            }
+            handler.mSelectedToolButton = toolBtn;
+        }
+        else if (typeof toolBtn.SetSelected === "function") {
+            toolBtn.SetSelected(false);
+        }
+        handler.mToolButtons[r] = toolBtn;
+        handler.mToolUnlockInfoArray[toolId] = { isLocked: disabled, achievementLock: null };
+        state.toolById[toolId] = {
+            groupId: pair.groupId,
+            subId: String(activeSubId || "default"),
+            item: item,
+            btn: toolBtn,
+            subPatchId: subPatchId,
+            ownerGeneration: ownerGen,
+        };
+    }
+    handler.mNumItemsPerPage = perPage;
+    handler.mPageIndex = 0;
+    handler.mNumTotalPages = totalPages;
+    if (typeof palettePanel.SetPosition === "function") {
+        var parentW = typeof scrollParent.mWidth === "number" && scrollParent.mWidth > 0 ? scrollParent.mWidth : 390;
+        var panelH = typeof palettePanel.mHeight === "number" && palettePanel.mHeight > 0 ? palettePanel.mHeight : 92;
+        palettePanel.SetPosition(0, 0, parentW * totalPages, panelH);
+    }
+    if (typeof handler.UpdateScrollButtons === "function") {
+        handler.UpdateScrollButtons();
+    }
+    state.lastItemsSig = pair.groupId + ":" + String(activeSubId || "") + ":" + JSON.stringify(items);
+}
+function openModCityPalette(host, handler, state, modGroupId, catId) {
+    var simcity = getSimcityGlobal();
+    var mgr = (0, scrui_adapter_1.getUiManager)();
+    var pair = state.pairsByGroupId ? state.pairsByGroupId[modGroupId] : null;
+    if (!pair || !mgr || typeof mgr.LoadAndCacheLayout !== "function") {
+        return;
+    }
+    var prevOpenId = state.openGroupId;
+    if (prevOpenId && prevOpenId !== modGroupId && state.groups && state.groups[prevOpenId]) {
+        setCityCategoryButtonVisibility(state.groups[prevOpenId], false);
+        emitDrawerAction(host, state.groups[prevOpenId], "drawer:close:city:" + prevOpenId);
+    }
+    var entry = state.groups[modGroupId];
+    if (typeof handler.SetCategoryButtonsState === "function") {
+        handler.SetCategoryButtonsState(entry.btn);
+    }
+    setCityCategoryButtonVisibility(entry, true);
+    var subs = getSubcategoriesForPair(pair);
+    var hasSubcats = subs.length > 0;
+    handler.mSubCategoryGroupID = hasSubcats ? MOD_SUBCATEGORY_GROUP_ID : 0;
+    handler.mHasRoadTool = false;
+    handler.mIsSubPanel = hasSubcats;
+    var layoutKey = simcity && typeof simcity.cKey === "function"
+        ? new simcity.cKey(PARKS_PALETTE_GROUP, PARKS_PALETTE_INSTANCE, PARKS_PALETTE_TYPE)
+        : { group: PARKS_PALETTE_GROUP, instance: PARKS_PALETTE_INSTANCE, type: PARKS_PALETTE_TYPE };
+    if (typeof handler.LoadPalettePanelHelper === "function") {
+        handler.LoadPalettePanelHelper(layoutKey);
+    }
+    var catNode = (pair.categoryPatch && pair.categoryPatch.node) || {};
+    var advisorIcon = typeof catNode.value === "string" ? catNode.value : "";
+    var hasSidePanel = !!(pair.sidePanelPatch && pair.sidePanelPatch.node);
+    if (hasSidePanel && typeof handler.ClearInfoPanel === "function") {
+        handler.ClearInfoPanel();
+    }
+    hideVanillaPaletteChrome(state, handler.mPanelLayout, advisorIcon, hasSidePanel);
+    if (hasSidePanel) {
+        expandSidePanelAndHideRecessedBar(state, handler.mPanelLayout);
+    }
+    else {
+        adjustCloseTabToCompactHeight(state, handler.mPanelLayout);
+    }
+    var titleId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kTxtCategoryName)
+        || CITY_TXT_CATEGORY_NAME_DEFAULT;
+    var titleCtrl = handler.mPanelLayout && handler.mPanelLayout.FindControlByID
+        ? handler.mPanelLayout.FindControlByID(titleId)
+        : null;
+    if (titleCtrl) {
+        var label = String((pair.categoryPatch && pair.categoryPatch.node && (pair.categoryPatch.node.label || pair.categoryPatch.node.tooltip)) || pair.groupId);
+        if (typeof titleCtrl.SetRawText === "function") {
+            titleCtrl.SetRawText(label);
+        }
+        if (typeof titleCtrl.SetVisibility === "function") {
+            titleCtrl.SetVisibility(true);
+        }
+    }
+    var activeSubId = getActiveSubcategoryId(state, pair);
+    if (activeSubId) {
+        state.activeSubByGroupId[pair.groupId] = activeSubId;
+    }
+    populateNativeSubcategories(state, handler, mgr, simcity, pair, activeSubId);
+    populateNativeToolCards(state, handler, mgr, simcity, pair, activeSubId);
+    if (state.doc) {
+        mountOrUpdateSidePanel(host, state.doc, handler, state, pair);
+    }
+    handler.mToolPanelOpen = true;
+    handler.mLastSelectedMainCategoryID = catId;
+    handler.mNeedsUpdated = false;
+    state.openGroupId = modGroupId;
+    if (handler.mRevealAnim && typeof handler.mRevealAnim.Start === "function") {
+        handler.mRevealAnim.Start(getPlayForwardAnimConst());
+    }
+    emitDrawerAction(host, entry, "drawer:open:city:" + modGroupId);
+}
+function closeModCityPalette(host, handler, state) {
+    if (!state) {
+        return;
+    }
+    var prevId = state.openGroupId;
+    var prevEntry = (prevId && state.groups && state.groups[prevId]) ? state.groups[prevId] : null;
+    state.openGroupId = null;
+    state.subCatById = Object.create(null);
+    state.toolById = Object.create(null);
+    state.lastItemsSig = "";
+    if (handler && handler.mSubCategoryBtnsContainer && typeof handler.mSubCategoryBtnsContainer.DestroyChildren === "function") {
+        handler.mSubCategoryBtnsContainer.DestroyChildren();
+    }
+    detachSidePanelHost(state);
+    restoreVanillaPaletteChrome(state);
+    if (prevEntry) {
+        setCityCategoryButtonVisibility(prevEntry, false);
+        emitDrawerAction(host, prevEntry, "drawer:close:city:" + prevId);
+    }
+}
+function ensureCityHandlerHooks(host, handler) {
+    if (!handler) {
+        return;
+    }
+    // Always refresh the mutable delegate so HotReload upgrades handlers cleanly.
+    handler.__simoderDrawerDelegate = {
+        openToolPanelFromID: function (self, id, b) {
+            var state = host.nativeDrawerCity;
+            var data = self.mCategoryData && self.mCategoryData[id];
+            var modGroupId = data && typeof data.__simoderModGroupId === "string" ? data.__simoderModGroupId : null;
+            if (modGroupId && state && state.groups && state.groups[modGroupId]) {
+                openModCityPalette(host, self, state, modGroupId, id);
+                return;
+            }
+            if (state && state.openGroupId) {
+                closeModCityPalette(host, self, state);
+            }
+            if (typeof handler.__simoderOrigOpenToolPanelFromID === "function") {
+                return handler.__simoderOrigOpenToolPanelFromID.call(self, id, b);
+            }
+        },
+        closeToolPanel: function (self, a, b) {
+            var state = host.nativeDrawerCity;
+            if (state && state.openGroupId) {
+                closeModCityPalette(host, self, state);
+            }
+            if (typeof handler.__simoderOrigCloseToolPanel === "function") {
+                return handler.__simoderOrigCloseToolPanel.call(self, a, b);
+            }
+        },
+        loadTools: function (self, key) {
+            var state = host.nativeDrawerCity;
+            if (key && key.group === MOD_SUBCATEGORY_GROUP_ID && state && state.subCatById && state.subCatById[key.instance]) {
+                var info = state.subCatById[key.instance];
+                state.activeSubByGroupId[info.groupId] = info.subId;
+                var pair = state.pairsByGroupId ? state.pairsByGroupId[info.groupId] : null;
+                var entry = state.groups ? state.groups[info.groupId] : null;
+                if (pair) {
+                    populateNativeToolCards(state, self, (0, scrui_adapter_1.getUiManager)(), getSimcityGlobal(), pair, info.subId);
+                }
+                if (entry) {
+                    emitDrawerAction(host, entry, "drawer:subcat:city:" + info.groupId + ":" + info.subId);
+                }
+                return;
+            }
+            if (typeof handler.__simoderOrigLoadTools === "function") {
+                return handler.__simoderOrigLoadTools.call(self, key);
+            }
+        },
+        selectTool: function (self, toolBtn) {
+            var state = host.nativeDrawerCity;
+            var toolId = toolBtn ? toolBtn.mUserData : null;
+            var info = (toolId !== null && state && state.toolById) ? state.toolById[toolId] : null;
+            if (info) {
+                if (info.item.disabled === true) {
+                    if (typeof toolBtn.SetSelected === "function") {
+                        toolBtn.SetSelected(false);
+                    }
+                    return;
+                }
+                var isToggle = info.item.tone === "toggle"
+                    || (info.item.tone !== "action" && info.item.toggle !== false && info.item.active !== undefined);
+                if (isToggle) {
+                    if (typeof self.SetActiveToolButton === "function") {
+                        self.SetActiveToolButton(toolBtn);
+                    }
+                }
+                else if (typeof toolBtn.SetSelected === "function") {
+                    toolBtn.SetSelected(false);
+                }
+                if (info.item.action) {
+                    var emit = (0, patch_events_1.eventsForGeneration)(info.ownerGeneration);
+                    emit(host, info.subPatchId, info.item.action, info.item.id || null, null);
+                }
+                return;
+            }
+            if (typeof handler.__simoderOrigSelectTool === "function") {
+                return handler.__simoderOrigSelectTool.call(self, toolBtn);
+            }
+        },
+        updateRollover: function (self, a) {
+            var state = host.nativeDrawerCity;
+            var rolloverBtn = self.mRolloverButton;
+            var toolId = rolloverBtn ? rolloverBtn.mUserData : null;
+            if (toolId !== null && state && state.toolById && state.toolById[toolId]) {
+                if (self.mRolloverLayout && typeof self.mRolloverLayout.SetVisibility === "function") {
+                    self.mRolloverLayout.SetVisibility(false);
+                }
+                return;
+            }
+            if (typeof handler.__simoderOrigUpdateRollover === "function") {
+                return handler.__simoderOrigUpdateRollover.call(self, a);
+            }
+        },
+    };
+    if (handler.__simoderDrawerHooked) {
+        return;
+    }
+    handler.__simoderDrawerHooked = true;
+    handler.__simoderOrigOpenToolPanelFromID = handler.OpenToolPanelFromID;
+    handler.__simoderOrigCloseToolPanel = handler.CloseToolPanel;
+    handler.__simoderOrigLoadTools = handler.LoadTools;
+    handler.__simoderOrigSelectTool = handler.SelectTool;
+    handler.__simoderOrigUpdateRollover = handler.UpdateRollover;
+    handler.OpenToolPanelFromID = function (id, b) {
+        return this.__simoderDrawerDelegate.openToolPanelFromID(this, id, b);
+    };
+    handler.CloseToolPanel = function (a, b) {
+        return this.__simoderDrawerDelegate.closeToolPanel(this, a, b);
+    };
+    handler.LoadTools = function (key) {
+        return this.__simoderDrawerDelegate.loadTools(this, key);
+    };
+    handler.SelectTool = function (toolBtn) {
+        return this.__simoderDrawerDelegate.selectTool(this, toolBtn);
+    };
+    handler.UpdateRollover = function (a) {
+        return this.__simoderDrawerDelegate.updateRollover(this, a);
+    };
+}
+function applyCityButtonVisuals(entry, icon, iconOn, label) {
+    if (entry.lastIcon !== icon || entry.lastIconOn !== iconOn) {
+        var urls = resolveIconUrls(icon);
+        var activeUrl = iconOn && isImagePath(iconOn) ? iconOn : urls.active;
+        if (entry.btn && entry.btn.buttonIconNormal && typeof entry.btn.buttonIconNormal.SetWindowImage === "function") {
+            entry.btn.buttonIconNormal.SetWindowImage(urls.normal);
+        }
+        if (entry.btn && entry.btn.buttonIconNormalOn && typeof entry.btn.buttonIconNormalOn.SetWindowImage === "function") {
+            entry.btn.buttonIconNormalOn.SetWindowImage(activeUrl);
+        }
+        entry.lastIcon = icon;
+        entry.lastIconOn = iconOn;
+    }
+    if (entry.lastLabel !== label) {
+        if (entry.btn && typeof entry.btn.SetTooltipText === "function") {
+            entry.btn.SetTooltipText(label);
+        }
+        if (entry.btnOn && typeof entry.btnOn.SetTooltipText === "function") {
+            entry.btnOn.SetTooltipText(label);
+        }
+        entry.lastLabel = label;
+    }
+}
+function destroyCityEntry(handler, entry) {
+    if (entry.layoutCtrl && typeof entry.layoutCtrl.DestroyControl === "function") {
+        entry.layoutCtrl.DestroyControl();
+    }
+    if (handler && handler.mCategoryButtonsMap) {
+        delete handler.mCategoryButtonsMap[entry.catId];
+    }
+    if (handler && handler.mCategoryData) {
+        delete handler.mCategoryData[entry.catId];
+    }
+}
+function syncCityDrawer(host, doc, pairs, _renderChild) {
+    var simcity = getSimcityGlobal();
+    var mgr = (0, scrui_adapter_1.getUiManager)();
+    var handler = simcity && simcity.gGlobalUIHandler ? simcity.gGlobalUIHandler.mToolPaletteUIHandler : null;
+    if (!handler || !handler.mIsPaletteLoaded || !handler.mCategoryContainer || !mgr || typeof mgr.LoadAndCacheLayout !== "function") {
+        return;
+    }
+    var container = handler.mCategoryContainer;
+    saveOriginalGeometry(container);
+    ensureCityHandlerHooks(host, handler);
+    if (!host.nativeDrawerCity || host.nativeDrawerCity.container !== container) {
+        host.nativeDrawerCity = {
+            handler: handler,
+            container: container,
+            groups: Object.create(null),
+            openGroupId: null,
+            pairsByGroupId: Object.create(null),
+            activeSubByGroupId: Object.create(null),
+            subCatById: Object.create(null),
+            toolById: Object.create(null),
+            hiddenChrome: [],
+            adjustedChrome: [],
+            sidePanelHostEl: null,
+            renderChild: _renderChild,
+            lastItemsSig: "",
+            doc: doc,
+        };
+    }
+    var state = host.nativeDrawerCity;
+    var activeMap = Object.create(null);
+    var visiblePairs = [];
+    for (var i = 0; i < pairs.length; i += 1) {
+        var pair = pairs[i];
+        var catNode = pair.categoryPatch && pair.categoryPatch.node;
+        if (catNode && catNode.visible === false) {
+            continue;
+        }
+        activeMap[pair.groupId] = pair;
+        visiblePairs.push(pair);
+    }
+    state.pairsByGroupId = activeMap;
+    state.renderChild = _renderChild;
+    state.doc = doc;
+    var existingIds = Object.keys(state.groups);
+    for (var i = 0; i < existingIds.length; i += 1) {
+        var id = existingIds[i];
+        if (!activeMap[id]) {
+            if (state.openGroupId === id) {
+                closeModCityPalette(host, handler, state);
+            }
+            destroyCityEntry(handler, state.groups[id]);
+            delete state.groups[id];
+        }
+    }
+    var btnCatId = (simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kBtnIDCategoryButton) || CITY_BTN_CATEGORY_DEFAULT;
+    var btnCatOnId = (simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kBtnIDCategoryButtonOn) || CITY_BTN_CATEGORY_ON_DEFAULT;
+    var metrics = measureVanillaRow(container, CITY_DEFAULT_GROUP_GAP);
+    var cursorX = metrics.lastRight + metrics.groupGap;
+    var lastCtrl = null;
+    for (var i = 0; i < visiblePairs.length; i += 1) {
+        var pair = visiblePairs[i];
+        var catPatch = pair.categoryPatch;
+        var catNode = (catPatch && catPatch.node) || {};
+        var entry = state.groups[pair.groupId];
+        if (!entry) {
+            var layoutCtrl = mgr.LoadAndCacheLayout(CITY_CATEGORY_LAYOUT, container);
+            if (!layoutCtrl) {
+                continue;
+            }
+            layoutCtrl.__simoderModCategory = true;
+            layoutCtrl.__simoderGroupId = pair.groupId;
+            var btn = layoutCtrl.FindControlByID ? layoutCtrl.FindControlByID(btnCatId) : null;
+            var btnOn = layoutCtrl.FindControlByID ? layoutCtrl.FindControlByID(btnCatOnId) : null;
+            var catId = syntheticCategoryId(pair.groupId);
+            if (btn) {
+                btn.mUserData = catId;
+                if (typeof simcity.SetupCategoryButton === "function") {
+                    simcity.SetupCategoryButton(btn, layoutCtrl);
+                }
+            }
+            if (btnOn) {
+                btnOn.mUserData = catId;
+                if (typeof btnOn.SetVisibility === "function") {
+                    btnOn.SetVisibility(false);
+                }
+            }
+            if (!handler.mCategoryData) {
+                handler.mCategoryData = {};
+            }
+            if (!handler.mCategoryButtonsMap) {
+                handler.mCategoryButtonsMap = {};
+            }
+            handler.mCategoryData[catId] = {
+                layer: null,
+                lastSubCategorySelected: 0,
+                __simoderModGroupId: pair.groupId,
+            };
+            if (btn) {
+                handler.mCategoryButtonsMap[catId] = btn;
+            }
+            entry = {
+                groupId: pair.groupId,
+                catId: catId,
+                layoutCtrl: layoutCtrl,
+                btn: btn,
+                btnOn: btnOn,
+                lastIcon: "",
+                lastIconOn: "",
+                lastLabel: "",
+                lastSubmenuVisible: null,
+                emit: catPatch ? (0, patch_events_1.eventsForGeneration)(catPatch.ownerGeneration) : null,
+                categoryPatchId: catPatch ? String(catPatch.patchId) : pair.groupId,
+            };
+            state.groups[pair.groupId] = entry;
+        }
+        else if (catPatch) {
+            entry.emit = (0, patch_events_1.eventsForGeneration)(catPatch.ownerGeneration);
+            entry.categoryPatchId = String(catPatch.patchId);
+        }
+        var w = typeof entry.layoutCtrl.mWidth === "number" ? entry.layoutCtrl.mWidth : 38;
+        var h = typeof entry.layoutCtrl.mHeight === "number" ? entry.layoutCtrl.mHeight : 38;
+        if (typeof entry.layoutCtrl.SetPosition === "function") {
+            entry.layoutCtrl.SetPosition(Math.round(cursorX), 0, w, h);
+        }
+        if (typeof entry.layoutCtrl.SetVisibility === "function") {
+            entry.layoutCtrl.SetVisibility(true);
+        }
+        var divCtrl = entry.layoutCtrl.FindControlByID ? entry.layoutCtrl.FindControlByID(CITY_DIVIDER_CONTROL_ID) : null;
+        if (divCtrl && typeof divCtrl.SetVisibility === "function") {
+            divCtrl.SetVisibility(i === 0);
+        }
+        var iconNormal = String(catNode.icon || "TF");
+        var iconOn = typeof catNode.source === "string" ? catNode.source : "";
+        applyCityButtonVisuals(entry, iconNormal, iconOn, String(catNode.tooltip || catNode.label || pair.groupId));
+        cursorX += w;
+        lastCtrl = entry.layoutCtrl;
+        var subNode = pair.submenuPatch && pair.submenuPatch.node;
+        var subVisible = !!(subNode && subNode.visible === true);
+        if (subVisible && entry.lastSubmenuVisible !== true && state.openGroupId !== pair.groupId) {
+            openModCityPalette(host, handler, state, pair.groupId, entry.catId);
+        }
+        else if (!subVisible && entry.lastSubmenuVisible === true && state.openGroupId === pair.groupId) {
+            closeModCityPalette(host, handler, state);
+            if (typeof handler.__simoderOrigCloseToolPanel === "function") {
+                handler.__simoderOrigCloseToolPanel.call(handler);
+            }
+        }
+        entry.lastSubmenuVisible = subVisible;
+    }
+    if (lastCtrl && typeof container.SetPosition === "function") {
+        var totalWidth = Math.round(lastCtrl.mLeft + lastCtrl.mWidth);
+        var centeredLeft = Math.round(container.__simoderOrigLeft - (totalWidth - container.__simoderOrigWidth) / 2);
+        var newLeft = centeredLeft;
+        var ribbonRight = measureCityViewRibbonRightEdge(doc);
+        if (ribbonRight !== null) {
+            var parentEl = container.mParentControl && container.mParentControl.mRootElement
+                ? container.mParentControl.mRootElement
+                : null;
+            var parentLeft = parentEl && typeof parentEl.getBoundingClientRect === "function"
+                ? Math.round(parentEl.getBoundingClientRect().left)
+                : 0;
+            var minLeft = Math.round((ribbonRight + CITY_RIBBON_CLEARANCE_PX) - parentLeft);
+            if (newLeft < minLeft) {
+                newLeft = minLeft;
+            }
+        }
+        container.SetPosition(newLeft, container.__simoderOrigTop, totalWidth, container.__simoderOrigHeight);
+    }
+    else {
+        restoreOriginalGeometry(container);
+    }
+    // Live-refresh open tool cards if items changed (e.g. Radius 64m -> 128m or active mode switch).
+    if (state.openGroupId && activeMap[state.openGroupId]) {
+        var openPair = activeMap[state.openGroupId];
+        var activeSubId = getActiveSubcategoryId(state, openPair);
+        var items = getItemsForActiveSubcategory(openPair, activeSubId);
+        var sig = openPair.groupId + ":" + String(activeSubId || "") + ":" + JSON.stringify(items);
+        if (sig !== state.lastItemsSig) {
+            populateNativeToolCards(state, handler, mgr, simcity, openPair, activeSubId);
+        }
+        mountOrUpdateSidePanel(host, doc, handler, state, openPair);
+    }
+}
+function findRegionBarParent(simcity, mgr, regionHandler) {
+    var baseRoot = (simcity.gGlobalUIHandler && simcity.gGlobalUIHandler.mHasEp >= 0 && mgr.FindControlByID)
+        ? (mgr.FindControlByID(REGION_EP_CONTAINER_ID) || regionHandler.mRootWindow)
+        : regionHandler.mRootWindow;
+    if (!baseRoot || typeof baseRoot.FindControlByID !== "function") {
+        return baseRoot;
+    }
+    var layers = simcity.kRegionDataLayers;
+    if (layers) {
+        var candidates = [layers.greatwork, layers.gifting, layers.transport, layers.services, layers.utilities, layers.commuters];
+        var bestCtrl = null;
+        var bestRight = -1;
+        for (var i = 0; i < candidates.length; i += 1) {
+            var c = candidates[i];
+            if (!c || !c.targetControl) {
+                continue;
+            }
+            var ctrl = baseRoot.FindControlByID(c.targetControl);
+            if (!ctrl) {
+                continue;
+            }
+            var right = (typeof ctrl.mLeft === "number" ? ctrl.mLeft : 0) + (typeof ctrl.mWidth === "number" ? ctrl.mWidth : 0);
+            if (right > bestRight) {
+                bestRight = right;
+                bestCtrl = ctrl;
+            }
+        }
+        if (bestCtrl) {
+            return bestCtrl;
+        }
+    }
+    return baseRoot;
+}
+function syncRegionDrawer(host, doc, pairs, renderChild) {
+    var simcity = getSimcityGlobal();
+    var mgr = (0, scrui_adapter_1.getUiManager)();
+    var regionHandler = simcity && simcity.gGlobalUIHandler ? simcity.gGlobalUIHandler.mRegionViewUIHandler : null;
+    if (!regionHandler || !regionHandler.mRootWindow || !mgr || typeof mgr.LoadAndCacheLayout !== "function") {
+        return;
+    }
+    var targetParent = findRegionBarParent(simcity, mgr, regionHandler);
+    if (!targetParent) {
+        return;
+    }
+    saveOriginalGeometry(targetParent);
+    if (!host.nativeDrawerRegion || host.nativeDrawerRegion.container !== targetParent) {
+        host.nativeDrawerRegion = {
+            handler: regionHandler,
+            container: targetParent,
+            groups: Object.create(null),
+            panelHostEl: null,
+            openGroupId: null,
+        };
+    }
+    var state = host.nativeDrawerRegion;
+    var activeMap = Object.create(null);
+    var visiblePairs = [];
+    for (var i = 0; i < pairs.length; i += 1) {
+        var pair = pairs[i];
+        var catNode = pair.categoryPatch && pair.categoryPatch.node;
+        if (catNode && catNode.visible === false) {
+            continue;
+        }
+        activeMap[pair.groupId] = pair;
+        visiblePairs.push(pair);
+    }
+    var existingIds = Object.keys(state.groups);
+    for (var i = 0; i < existingIds.length; i += 1) {
+        var id = existingIds[i];
+        if (!activeMap[id]) {
+            var old = state.groups[id];
+            if (old.layoutCtrl && typeof old.layoutCtrl.DestroyControl === "function") {
+                old.layoutCtrl.DestroyControl();
+            }
+            delete state.groups[id];
+            if (state.openGroupId === id) {
+                state.openGroupId = null;
+            }
+        }
+    }
+    var btnId = simcity.kRegionView_DataLayerButton || REGION_BTN_DEFAULT;
+    var iconNormalId = simcity.kRegionView_DataLayerButtonIconNormal || REGION_ICON_NORMAL_DEFAULT;
+    var iconNormalOnId = simcity.kRegionView_DataLayerButtonIconNormalOn || REGION_ICON_NORMAL_ON_DEFAULT;
+    var iconCriticalId = simcity.kRegionView_DataLayerButtonIconCritical || REGION_ICON_CRITICAL_DEFAULT;
+    var metrics = measureVanillaRow(targetParent, REGION_DEFAULT_GROUP_GAP);
+    var cursorX = metrics.lastRight + (visiblePairs.length > 0 ? metrics.groupGap : 0);
+    var lastCtrl = null;
+    var _loop_1 = function (i) {
+        var pair = visiblePairs[i];
+        var catPatch = pair.categoryPatch;
+        var catNode = (catPatch && catPatch.node) || {};
+        var entry = state.groups[pair.groupId];
+        if (!entry) {
+            var layoutCtrl = mgr.LoadAndCacheLayout(REGION_LAYER_LAYOUT, targetParent);
+            if (!layoutCtrl) {
+                return "continue";
+            }
+            layoutCtrl.__simoderModCategory = true;
+            layoutCtrl.__simoderGroupId = pair.groupId;
+            var btn = layoutCtrl.FindControlByID ? layoutCtrl.FindControlByID(btnId) : null;
+            var catId = syntheticCategoryId("region:" + pair.groupId);
+            if (btn) {
+                btn.mUserData = catId;
+                var scrui = (0, scrui_utils_1.getScrui)();
+                if (typeof btn.RegisterEventCallback === "function" && scrui) {
+                    var groupId_1 = pair.groupId;
+                    btn.RegisterEventCallback(scrui.kMsgTypeButtonClicked, function () {
+                        var curState = host.nativeDrawerRegion;
+                        var curEntry = curState && curState.groups && curState.groups[groupId_1];
+                        if (!curState || !curEntry) {
+                            return;
+                        }
+                        if (curState.openGroupId === groupId_1) {
+                            curState.openGroupId = null;
+                            if (curState.panelHostEl) {
+                                curState.panelHostEl.style.display = "none";
+                            }
+                            if (regionHandler.mContextPanelAnim && typeof regionHandler.mContextPanelAnim.Start === "function") {
+                                regionHandler.mContextPanelAnim.Start(getPlayReverseAnimConst());
+                            }
+                            emitDrawerAction(host, curEntry, "drawer:close:region:" + groupId_1);
+                        }
+                        else {
+                            if (curState.openGroupId && curState.groups[curState.openGroupId]) {
+                                emitDrawerAction(host, curState.groups[curState.openGroupId], "drawer:close:region:" + curState.openGroupId);
+                            }
+                            curState.openGroupId = groupId_1;
+                            if (curState.panelHostEl) {
+                                curState.panelHostEl.style.display = "block";
+                            }
+                            if (regionHandler.mContextPanelAnim && typeof regionHandler.mContextPanelAnim.Start === "function") {
+                                regionHandler.mContextPanelAnim.Start(getPlayForwardAnimConst());
+                            }
+                            emitDrawerAction(host, curEntry, "drawer:open:region:" + groupId_1);
+                        }
+                    });
+                }
+            }
+            entry = {
+                groupId: pair.groupId,
+                catId: catId,
+                layoutCtrl: layoutCtrl,
+                btn: btn,
+                lastIcon: "",
+                lastLabel: "",
+                emit: catPatch ? (0, patch_events_1.eventsForGeneration)(catPatch.ownerGeneration) : null,
+                categoryPatchId: catPatch ? String(catPatch.patchId) : pair.groupId,
+            };
+            state.groups[pair.groupId] = entry;
+        }
+        else if (catPatch) {
+            entry.emit = (0, patch_events_1.eventsForGeneration)(catPatch.ownerGeneration);
+            entry.categoryPatchId = String(catPatch.patchId);
+        }
+        var w = typeof entry.layoutCtrl.mWidth === "number" ? entry.layoutCtrl.mWidth : 38;
+        if (typeof entry.layoutCtrl.SetPosition === "function") {
+            entry.layoutCtrl.SetPosition(Math.round(cursorX), 5, w, typeof entry.layoutCtrl.mHeight === "number" ? entry.layoutCtrl.mHeight : 38);
+        }
+        var icon = String(catNode.icon || "TF");
+        if (entry.lastIcon !== icon) {
+            var urls = resolveIconUrls(icon);
+            var iconNormal = entry.layoutCtrl.FindControlByID ? entry.layoutCtrl.FindControlByID(iconNormalId) : null;
+            var iconOn = entry.layoutCtrl.FindControlByID ? entry.layoutCtrl.FindControlByID(iconNormalOnId) : null;
+            var iconCrit = entry.layoutCtrl.FindControlByID ? entry.layoutCtrl.FindControlByID(iconCriticalId) : null;
+            if (iconNormal && typeof iconNormal.SetWindowImage === "function") {
+                iconNormal.SetWindowImage(urls.normal);
+            }
+            if (iconOn && typeof iconOn.SetWindowImage === "function") {
+                iconOn.SetWindowImage(urls.active);
+            }
+            if (iconCrit && typeof iconCrit.SetWindowImage === "function") {
+                iconCrit.SetWindowImage(urls.normal);
+            }
+            entry.lastIcon = icon;
+        }
+        var label = String(catNode.tooltip || catNode.label || pair.groupId);
+        if (entry.lastLabel !== label && entry.btn && typeof entry.btn.SetTooltipText === "function") {
+            entry.btn.SetTooltipText(label);
+            entry.lastLabel = label;
+        }
+        cursorX += w;
+        lastCtrl = entry.layoutCtrl;
+    };
+    for (var i = 0; i < visiblePairs.length; i += 1) {
+        _loop_1(i);
+    }
+    if (lastCtrl && typeof targetParent.SetPosition === "function") {
+        var totalWidth = Math.round(lastCtrl.mLeft + lastCtrl.mWidth);
+        var newLeft = Math.round(targetParent.__simoderOrigLeft - (totalWidth - targetParent.__simoderOrigWidth) / 2);
+        targetParent.SetPosition(newLeft, targetParent.__simoderOrigTop, totalWidth, targetParent.__simoderOrigHeight);
+    }
+    else {
+        restoreOriginalGeometry(targetParent);
+    }
+    var parentEl = regionHandler.mContextPanelContainer && regionHandler.mContextPanelContainer.mRootElement
+        ? regionHandler.mContextPanelContainer.mRootElement
+        : null;
+    if (parentEl && !state.panelHostEl) {
+        state.panelHostEl = doc.createElement("div");
+        state.panelHostEl.className = "simoder-native-drawer-panel simoder-native-drawer-region";
+        state.panelHostEl.style.display = "none";
+        parentEl.appendChild(state.panelHostEl);
+    }
+    if (state.panelHostEl) {
+        if (state.openGroupId && activeMap[state.openGroupId] && activeMap[state.openGroupId].submenuPatch) {
+            state.panelHostEl.style.display = "block";
+            if (typeof renderChild === "function" && state.panelHostEl.children.length === 0) {
+                var sub = activeMap[state.openGroupId].submenuPatch;
+                var el = renderChild(sub.patchId, sub.node, (0, patch_events_1.eventsForGeneration)(sub.ownerGeneration));
+                if (el) {
+                    state.panelHostEl.appendChild(el);
+                }
+            }
+        }
+        else {
+            state.panelHostEl.style.display = "none";
+        }
+    }
+}
+function syncNativeDrawerSlots(host, doc, activePatches, renderChild) {
+    var cityPairs = collectGroupPairs(activePatches, "city.drawer", "city");
+    var regionPairs = collectGroupPairs(activePatches, "region.drawer", "region");
+    if (cityPairs.length > 0 || host.nativeDrawerCity) {
+        syncCityDrawer(host, doc, cityPairs, renderChild);
+    }
+    if (regionPairs.length > 0 || host.nativeDrawerRegion) {
+        syncRegionDrawer(host, doc, regionPairs, renderChild);
+    }
+}
+function cleanupNativeDrawerSlots(host) {
+    var city = host && host.nativeDrawerCity;
+    if (city) {
+        if (city.openGroupId) {
+            closeModCityPalette(host, city.handler, city);
+        }
+        var ids = Object.keys(city.groups || {});
+        for (var i = 0; i < ids.length; i += 1) {
+            destroyCityEntry(city.handler, city.groups[ids[i]]);
+        }
+        restoreOriginalGeometry(city.container);
+        host.nativeDrawerCity = null;
+    }
+    var region = host && host.nativeDrawerRegion;
+    if (region) {
+        var ids = Object.keys(region.groups || {});
+        for (var i = 0; i < ids.length; i += 1) {
+            var entry = region.groups[ids[i]];
+            if (entry && entry.layoutCtrl && typeof entry.layoutCtrl.DestroyControl === "function") {
+                entry.layoutCtrl.DestroyControl();
+            }
+        }
+        restoreOriginalGeometry(region.container);
+        if (region.panelHostEl && region.panelHostEl.parentNode) {
+            region.panelHostEl.parentNode.removeChild(region.panelHostEl);
+        }
+        host.nativeDrawerRegion = null;
+    }
+}
+  },
   "./anchors/launcher": function(exports, module, require) {
 "use strict";
 /**
@@ -907,6 +2454,20 @@ exports.positionRegionSlot = positionRegionSlot;
 var scrui_adapter_1 = require("../scrui-adapter");
 var region_context_1 = require("./region-context");
 var region_map_claim_1 = require("./region-map-claim");
+var icon_button_1 = require("../reconciler/icon-button");
+var scrui_layout_1 = require("../reconciler/scrui-layout");
+var region_upgrade_1 = require("../region-upgrade");
+/** Crisp GlassBox-matched gear icon (SVG data URI) sized cleanly inside a 22x22 round scrui button. */
+var GEAR_ICON_DARK_SVG = "data:image/svg+xml;utf8," +
+    encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#2f4d6b'>" +
+        "<path d='M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.1 7.1 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.23-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.39 1.05.71 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.58-.23 1.13-.55 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z'/>" +
+        "</svg>");
+var GEAR_ICON_LIGHT_SVG = "data:image/svg+xml;utf8," +
+    encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#ffffff'>" +
+        "<path d='M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.1 7.1 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.23-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.39 1.05.71 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.58-.23 1.13-.55 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z'/>" +
+        "</svg>");
+/** Height offset (px) from the top of the region card frame to the thumbnail photo below the Active banner. */
+var FALLBACK_THUMB_TOP_OFFSET_PX = 48;
 /**
  * Live region identity from the game's map data, independent of any DOM preview in this view.
  *
@@ -1011,15 +2572,108 @@ function findActiveRegionPreview(doc) {
     }
     return null;
 }
+/** Resolve optional region tile status metadata published by the host/bridge on a region entry. */
+function resolveRegionTileStatus(reg) {
+    var meta = reg && reg.simoderStatus ? reg.simoderStatus : null;
+    if (meta && typeof meta === "object") {
+        return (0, region_upgrade_1.classifyRegionTileStatus)({
+            hasRegionMod: meta.hasRegionMod === true,
+            modInstalled: meta.modInstalled !== false,
+            modEnabled: meta.modEnabled !== false,
+            isStale: meta.isStale === true,
+        });
+    }
+    return "ok";
+}
+/**
+ * Locate the region card's actual thumbnail photo offset relative to `hostEl` so the
+ * `region.tile.actions` slot sits inside the photo area (below the title and orange `Active:`
+ * banner, never colliding with the card's native red delete `X`).
+ */
+function measureThumbnailTopOffset(hostEl) {
+    if (!hostEl || typeof hostEl.getBoundingClientRect !== "function" || typeof hostEl.querySelectorAll !== "function") {
+        return FALLBACK_THUMB_TOP_OFFSET_PX;
+    }
+    try {
+        var hostRect = hostEl.getBoundingClientRect();
+        var imgs = hostEl.querySelectorAll("img.windowImage, img");
+        var bestTop = null;
+        for (var i = 0; i < imgs.length; i += 1) {
+            var img = imgs[i];
+            if (!img || typeof img.getBoundingClientRect !== "function") {
+                continue;
+            }
+            var r = img.getBoundingClientRect();
+            var relTop = Math.round(r.top - hostRect.top);
+            // The region photo is tall (> 100 px) and starts below the title bar / Active banner.
+            if (r.height >= 100 && r.width >= 100 && relTop >= 20 && relTop <= 90) {
+                if (bestTop === null || relTop < bestTop) {
+                    bestTop = relTop;
+                }
+            }
+        }
+        return bestTop !== null ? bestTop : FALLBACK_THUMB_TOP_OFFSET_PX;
+    }
+    catch (_e) {
+        return FALLBACK_THUMB_TOP_OFFSET_PX;
+    }
+}
+/** Guard or clear card-level load clicks when a region's required mod is missing/disabled. */
+function syncRegionTileBlock(cardEl, blocked) {
+    if (!cardEl) {
+        return;
+    }
+    if (blocked) {
+        cardEl.setAttribute("data-simoder-region-blocked", "true");
+        if (!cardEl.__simoderBlockHandler) {
+            cardEl.__simoderBlockHandler = function (e) {
+                var target = e && e.target;
+                var cursor = target;
+                while (cursor && cursor !== cardEl) {
+                    var slotAttr = cursor.getAttribute && cursor.getAttribute("data-simoder-slot");
+                    if (slotAttr === "region.tile.actions" || slotAttr === "region.tile.btn") {
+                        return;
+                    }
+                    cursor = cursor.parentNode;
+                }
+                if (e && e.preventDefault) {
+                    e.preventDefault();
+                }
+                if (e && e.stopPropagation) {
+                    e.stopPropagation();
+                }
+                if (e) {
+                    e.cancelBubble = true;
+                }
+            };
+            if (typeof cardEl.addEventListener === "function") {
+                cardEl.addEventListener("click", cardEl.__simoderBlockHandler, true);
+            }
+        }
+    }
+    else {
+        if (typeof cardEl.removeAttribute === "function") {
+            cardEl.removeAttribute("data-simoder-region-blocked");
+        }
+        if (cardEl.__simoderBlockHandler && typeof cardEl.removeEventListener === "function") {
+            cardEl.removeEventListener("click", cardEl.__simoderBlockHandler, true);
+        }
+        cardEl.__simoderBlockHandler = null;
+    }
+}
 function clearRegionTileButtons(doc) {
     if (!doc.querySelectorAll) {
         return;
     }
-    var stale = doc.querySelectorAll("[data-simoder-slot='region.tile.btn']");
-    for (var i = 0; i < stale.length; i += 1) {
-        if (stale[i].parentNode) {
-            stale[i].parentNode.removeChild(stale[i]);
+    var staleSlots = doc.querySelectorAll("[data-simoder-slot='region.tile.actions'], [data-simoder-slot='region.tile.btn']");
+    for (var i = 0; i < staleSlots.length; i += 1) {
+        if (staleSlots[i].parentNode) {
+            staleSlots[i].parentNode.removeChild(staleSlots[i]);
         }
+    }
+    var blocked = doc.querySelectorAll("[data-simoder-region-blocked='true']");
+    for (var i = 0; i < blocked.length; i += 1) {
+        syncRegionTileBlock(blocked[i], false);
     }
 }
 function syncRegionTileButtons(host, doc, container) {
@@ -1040,7 +2694,6 @@ function syncRegionTileButtons(host, doc, container) {
         clearRegionTileButtons(doc);
         return;
     }
-    var triggerBtn = container.querySelector(".simoder-btn");
     var wrapper = container.querySelector("[data-simoder-patch]");
     if (!wrapper) {
         clearRegionTileButtons(doc);
@@ -1048,58 +2701,186 @@ function syncRegionTileButtons(host, doc, container) {
     }
     var patchId = wrapper.getAttribute("data-simoder-patch");
     var emit = (0, patch_events_1.eventsForGeneration)(Number(wrapper.getAttribute("data-simoder-generation")));
-    var labelText = (triggerBtn && triggerBtn.textContent ? String(triggerBtn.textContent).replace(/^\s+|\s+$/g, "") : "") || "Mods";
-    var mountedIds = {};
-    for (var idx = 0; idx < cacheRegs.length && idx < contTab.mRegionList.length; idx += 1) {
+    var mountedSlotIds = {};
+    var _loop_1 = function (idx) {
         var tile = contTab.mRegionList[idx];
         var reg = cacheRegs[idx];
         if (!tile || !reg || !reg.id || typeof tile.FindControlByID !== "function") {
-            continue;
+            return "continue";
         }
         var imgCtrl = tile.FindControlByID(236791249);
         var hostEl = imgCtrl && imgCtrl.mRootElement ? imgCtrl.mRootElement : tile.mRootElement;
         if (!hostEl) {
-            continue;
+            return "continue";
         }
-        var btnId = "simoder-region-tile-btn-" + String(reg.id);
-        mountedIds[btnId] = true;
-        var tileBtn = doc.getElementById(btnId);
-        if (!tileBtn || tileBtn.parentNode !== hostEl) {
-            if (tileBtn && tileBtn.parentNode) {
-                tileBtn.parentNode.removeChild(tileBtn);
+        var tileStatus = resolveRegionTileStatus(reg);
+        syncRegionTileBlock(tile.mRootElement || hostEl, tileStatus === "missing-mod");
+        // Shared multi-mod slot container anchored to the top-right corner of the photo area
+        // (below the title + orange Active banner). Other mods can append native icon buttons here
+        // and they will flow side-by-side without overlapping.
+        var slotId = "simoder-region-tile-actions-" + String(reg.id);
+        mountedSlotIds[slotId] = true;
+        var slotEl = doc.getElementById(slotId);
+        if (!slotEl || slotEl.parentNode !== hostEl) {
+            if (slotEl && slotEl.parentNode) {
+                slotEl.parentNode.removeChild(slotEl);
             }
-            tileBtn = doc.createElement("button");
-            tileBtn.type = "button";
-            tileBtn.id = btnId;
-            tileBtn.className = "simoder-region-tile-btn";
-            tileBtn.setAttribute("data-simoder-slot", "region.tile.btn");
-            hostEl.appendChild(tileBtn);
+            slotEl = doc.createElement("div");
+            slotEl.id = slotId;
+            slotEl.className = "simoder-region-tile-actions";
+            slotEl.setAttribute("data-simoder-slot", "region.tile.actions");
+            slotEl.setAttribute("data-simoder-region-id", String(reg.id));
+            hostEl.appendChild(slotEl);
         }
-        if (tileBtn.textContent !== labelText) {
-            tileBtn.textContent = labelText;
-        }
+        var thumbTop = measureThumbnailTopOffset(hostEl);
+        slotEl.style.top = String(thumbTop) + "px";
+        var btnId = "simoder-region-tile-btn-" + String(reg.id);
         var ctxPayload = JSON.stringify({
             regionId: String(reg.id),
             regionName: String(reg.name || ""),
             sandbox: !!(reg.sandbox === true || reg.sandbox === "true"),
+            status: tileStatus,
         });
-        tileBtn.onclick = (function (payload, pId) {
-            return function (e) {
+        var existingBtn = doc.getElementById(btnId);
+        var needsRebuild = !existingBtn
+            || existingBtn.parentNode !== slotEl
+            || existingBtn.getAttribute("data-simoder-region-status") !== tileStatus
+            || existingBtn.getAttribute("data-simoder-native-ctrl") !== "v2";
+        if (needsRebuild) {
+            if (existingBtn && existingBtn.parentNode) {
+                existingBtn.parentNode.removeChild(existingBtn);
+            }
+            var statusClass = "simoder-region-tile-btn simoder-region-tile-btn--" + tileStatus;
+            var iconUri = tileStatus === "missing-mod" ? GEAR_ICON_LIGHT_SVG : GEAR_ICON_DARK_SVG;
+            var stopEvent_1 = function (e) {
+                if (e && e.stopPropagation) {
+                    e.stopPropagation();
+                }
+                if (e && typeof e.stopImmediatePropagation === "function") {
+                    e.stopImmediatePropagation();
+                }
+                if (e) {
+                    e.cancelBubble = true;
+                }
+            };
+            slotEl.onmousedown = stopEvent_1;
+            slotEl.onmouseup = stopEvent_1;
+            slotEl.onclick = stopEvent_1;
+            slotEl.ondblclick = stopEvent_1;
+            var tooltipText = (0, region_upgrade_1.formatRegionTileGearTitle)(tileStatus);
+            var activateGear = (function (payload, pId) {
+                return function () {
+                    emit(host, pId, "open_region_mods", "mods_region_trigger_btn", payload);
+                };
+            })(ctxPayload, patchId);
+            // Prefer a real deserialized `scrui` round button so SimCity's own retail
+            // `SetTooltipText` tooltip renders natively (matching the Close button pill 1:1).
+            var tileBtn_1 = null;
+            var hasCloseLayout = !!(host &&
+                host.gameLayouts &&
+                (host.gameLayouts["0xC3969E96"] ||
+                    host.gameLayouts["C3969E96"] ||
+                    host.gameLayouts["c3969e96"] ||
+                    host.gameLayouts["0xC3969E96#245250668"]));
+            var scruiBtn = hasCloseLayout
+                ? (0, scrui_layout_1.renderGameLayoutNode)(host, doc, "", {
+                    value: "0xC3969E96#245250668",
+                    tone: "native",
+                    width: 22,
+                    height: 22,
+                    tooltip: tooltipText,
+                    action: "activate",
+                }, activateGear)
+                : null;
+            if (scruiBtn && !scruiBtn.getAttribute("data-simoder-native-unavailable")) {
+                tileBtn_1 = scruiBtn;
+                tileBtn_1.setAttribute("data-simoder-native-ctrl", "v2");
+                tileBtn_1.className = "simoder-icon-btn simoder-icon-btn-round simoder-icon-btn-md simoder-close-btn-inline " + statusClass;
+                tileBtn_1.style.position = "relative";
+                // Hide the internal Close (`X`) sprite images completely so `scrui`'s internal
+                // state machine can never flash `X` on hover/press/leave, while preserving the
+                // authentic retail `SetTooltipText` tooltip and native click/hover sounds.
+                var innerImgs = tileBtn_1.querySelectorAll ? tileBtn_1.querySelectorAll("img") : [];
+                for (var ii = 0; ii < innerImgs.length; ii += 1) {
+                    var img = innerImgs[ii];
+                    img.style.visibility = "hidden";
+                    img.style.display = "none";
+                }
+                var gearOverlay = doc.createElement("img");
+                gearOverlay.src = iconUri;
+                gearOverlay.className = "simoder-region-gear-icon";
+                gearOverlay.setAttribute("alt", "");
+                gearOverlay.setAttribute("draggable", "false");
+                gearOverlay.style.position = "absolute";
+                gearOverlay.style.left = "3px";
+                gearOverlay.style.top = "3px";
+                gearOverlay.style.width = "14px";
+                gearOverlay.style.height = "14px";
+                gearOverlay.style.pointerEvents = "none";
+                tileBtn_1.appendChild(gearOverlay);
+            }
+            else {
+                tileBtn_1 = (0, icon_button_1.createNativeIconButton)(host, doc, {
+                    variant: "custom",
+                    shape: "round",
+                    size: "md",
+                    placement: "inline",
+                    icon: iconUri,
+                    tooltip: tooltipText,
+                    className: statusClass,
+                    onActivate: activateGear,
+                });
+                if (typeof tileBtn_1.removeAttribute === "function") {
+                    tileBtn_1.removeAttribute("title");
+                }
+                (0, scrui_adapter_1.attachNativeTooltip)(tileBtn_1, tooltipText);
+            }
+            tileBtn_1.id = btnId;
+            tileBtn_1.setAttribute("data-simoder-slot", "region.tile.btn");
+            tileBtn_1.setAttribute("data-simoder-owner", "simoder.base");
+            tileBtn_1.setAttribute("data-simoder-priority", "100");
+            tileBtn_1.setAttribute("data-simoder-region-status", tileStatus);
+            var wrapStop = function (prev) {
+                return function (e) {
+                    stopEvent_1(e);
+                    if (typeof prev === "function") {
+                        prev.call(tileBtn_1, e);
+                    }
+                };
+            };
+            tileBtn_1.onmousedown = wrapStop(tileBtn_1.onmousedown);
+            tileBtn_1.onmouseup = wrapStop(tileBtn_1.onmouseup);
+            tileBtn_1.onclick = wrapStop(tileBtn_1.onclick);
+            tileBtn_1.ondblclick = wrapStop(tileBtn_1.ondblclick);
+            var stopBubble_1 = function (e) {
                 if (e && e.stopPropagation) {
                     e.stopPropagation();
                 }
                 if (e) {
                     e.cancelBubble = true;
                 }
-                emit(host, pId, "open_region_mods", "mods_region_trigger_btn", payload);
             };
-        })(ctxPayload, patchId);
+            var wrapStopBubble = function (prev) {
+                return function (e) {
+                    stopBubble_1(e);
+                    if (typeof prev === "function") {
+                        prev.call(tileBtn_1, e);
+                    }
+                };
+            };
+            tileBtn_1.onmouseover = wrapStopBubble(tileBtn_1.onmouseover);
+            tileBtn_1.onmouseout = wrapStopBubble(tileBtn_1.onmouseout);
+            slotEl.appendChild(tileBtn_1);
+        }
+    };
+    for (var idx = 0; idx < cacheRegs.length && idx < contTab.mRegionList.length; idx += 1) {
+        _loop_1(idx);
     }
     if (doc.querySelectorAll) {
-        var allTileBtns = doc.querySelectorAll("[data-simoder-slot='region.tile.btn']");
-        for (var idx = 0; idx < allTileBtns.length; idx += 1) {
-            var el = allTileBtns[idx];
-            if (!mountedIds[el.id] && el.parentNode) {
+        var allSlots = doc.querySelectorAll("[data-simoder-slot='region.tile.actions']");
+        for (var idx = 0; idx < allSlots.length; idx += 1) {
+            var el = allSlots[idx];
+            if (!mountedSlotIds[el.id] && el.parentNode) {
                 el.parentNode.removeChild(el);
             }
         }
@@ -6353,6 +8134,7 @@ var phase_observer_1 = require("./phase-observer");
 var scrui_adapter_1 = require("./scrui-adapter");
 var control_target_1 = require("./anchors/control-target");
 var launcher_1 = require("./anchors/launcher");
+var drawer_1 = require("./anchors/drawer");
 var native_anchor_1 = require("./anchors/native-anchor");
 var region_view_1 = require("./anchors/region-view");
 var region_context_1 = require("./anchors/region-context");
@@ -6490,6 +8272,12 @@ function slotClassFor(viewName, slotName) {
     if (slotName === "hud.windows") {
         return "simoder-slot-hud-windows";
     }
+    if (slotName === "city.drawer") {
+        return "simoder-slot-city-drawer";
+    }
+    if (slotName === "region.drawer") {
+        return "simoder-slot-region-drawer";
+    }
     if (viewName === "launcher.menu") {
         return "simoder-slot-launcher";
     }
@@ -6504,6 +8292,9 @@ function positionSlotContainer(host, doc, container, viewName, slotName) {
     }
     if (slotName === "region.actions") {
         (0, region_view_1.positionRegionSlot)(host, doc, container, viewName);
+        return;
+    }
+    if (slotName === "city.drawer" || slotName === "region.drawer") {
         return;
     }
     if (slotName !== "menu.actions") {
@@ -6868,7 +8659,7 @@ function applyPatch(rawPacket) {
         }
         var missingDomPatch = false;
         for (var i = 0; i < active.length; i += 1) {
-            if (!(0, scrui_target_1.isNativeChromePatch)(active[i]) && active[i].op !== "modify_props") {
+            if (!(0, scrui_target_1.isNativeChromePatch)(active[i]) && active[i].op !== "modify_props" && active[i].slot !== "city.drawer" && active[i].slot !== "region.drawer") {
                 if (!doc_1.getElementById("simoder-patch-" + active[i].patchId)) {
                     missingDomPatch = true;
                 }
@@ -6934,9 +8725,12 @@ function applyPatch(rawPacket) {
             if (uiMgr && uiMgr.mControlUnderMouse && uiMgr.mControlUnderMouse.__simoderModalSentinel && typeof uiMgr.SetControlUnderMouse === "function") {
                 uiMgr.SetControlUnderMouse(null);
             }
+            if (host_1.reloadGen !== reqReloadGen) {
+                (0, drawer_1.cleanupNativeDrawerSlots)(host_1);
+            }
             for (var i = 0; i < active.length; i += 1) {
                 var p = active[i];
-                if ((0, scrui_target_1.isNativeChromePatch)(p)) {
+                if ((0, scrui_target_1.isNativeChromePatch)(p) || p.slot === "city.drawer" || p.slot === "region.drawer") {
                     continue;
                 }
                 if (p.op === "modify_props") {
@@ -6980,6 +8774,7 @@ function applyPatch(rawPacket) {
                 positionSlotContainer(host_1, doc_1, container, obs.phase, slotName);
             }
             (0, scrui_patcher_1.syncScruiPatches)(host_1, doc_1, nativeItems, renderNativeChild, true, obs.phase, obs.activeViews);
+            (0, drawer_1.syncNativeDrawerSlots)(host_1, doc_1, active, renderNativeChild);
             (0, loading_status_1.renderLoadingStatus)(host_1, doc_1, obs, loadingOwner, function () {
                 return ensureSlotContainer(host_1, doc_1, "loading", "loading.status");
             });
@@ -7026,6 +8821,7 @@ function applyPatch(rawPacket) {
             if (regionSlot) {
                 positionSlotContainer(host_1, doc_1, regionSlot, obs.phase, "region.actions");
             }
+            (0, drawer_1.syncNativeDrawerSlots)(host_1, doc_1, active, renderNativeChild);
             if (host_1.activeModalClose && (window.innerHeight || 0) !== host_1.lastModalFitH) {
                 fitModalScrollPanels(host_1, doc_1);
             }
@@ -7090,6 +8886,7 @@ function observeLauncherLoadingWork(launcher) {
                 return null;
             }
         }
+        // Keep reporting the full batch so the observer can distinguish finalizing from init.
         return { stage: "launcher-data", completed: completed_1, total: entries.length };
     }
     var timers = launcher.mPreloadTimers;
@@ -7289,7 +9086,7 @@ function uiLimitsTelemetry(host) {
  * `i18n.t(key, params?)` path for any Luau-driven consumer.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.LOADING_STATUS_KEYS = void 0;
+exports.LOADING_STATUS_KEYS = exports.LAUNCHER_STALL_THRESHOLD_MS = void 0;
 exports.primaryLanguage = primaryLanguage;
 exports.resolveLoadingStatusLabel = resolveLoadingStatusLabel;
 exports.deriveLoadingStage = deriveLoadingStage;
@@ -7299,6 +9096,8 @@ exports.traceLoadingSurface = traceLoadingSurface;
 var bridge_telemetry_1 = require("./bridge-telemetry");
 var phase_observer_1 = require("./phase-observer");
 var scrui_forms_1 = require("./reconciler/scrui-forms");
+/** How long the front-end may sit in the same loading state before it is reported as stalled. */
+exports.LAUNCHER_STALL_THRESHOLD_MS = 20000;
 /** Canonical i18n keys (mirror of `locs/*.toon`). */
 exports.LOADING_STATUS_KEYS = {
     init: "loadingStatusInit",
@@ -7307,6 +9106,7 @@ exports.LOADING_STATUS_KEYS = {
     waiting: "loadingStatusWaiting",
     "region-terrain": "loadingStatusRegionTerrain",
     finalizing: "loadingStatusFinalizing",
+    "launcher-stalled": "loadingStatusLauncherStalled",
     complete: "loadingStatusComplete",
     error: "loadingStatusError",
 };
@@ -7318,6 +9118,7 @@ var LOCALE_TABLE = {
         loadingStatusWaiting: "Loading\u2026",
         loadingStatusRegionTerrain: "Preparing region terrain\u2026",
         loadingStatusFinalizing: "Finalizing\u2026",
+        loadingStatusLauncherStalled: "Waiting for the front-end\u2026 the EAWebKit timer may be stuck",
         loadingStatusComplete: "Ready",
         loadingStatusError: "Load failed",
     },
@@ -7328,6 +9129,7 @@ var LOCALE_TABLE = {
         loadingStatusWaiting: "Wczytywanie\u2026",
         loadingStatusRegionTerrain: "Przygotowywanie terenu regionu\u2026",
         loadingStatusFinalizing: "Ko\u0144czenie\u2026",
+        loadingStatusLauncherStalled: "Oczekiwanie na front-end\u2026 timer EAWebKit m\u00f3g\u0142 si\u0119 zaci\u0105\u0107",
         loadingStatusComplete: "Gotowe",
         loadingStatusError: "Nie uda\u0142o si\u0119 wczyta\u0107",
     },
@@ -7746,14 +9548,52 @@ function observeCurrentViews(host) {
     if (phase === "loading") {
         var work = !signals.preloadDone && !signals.error
             ? (0, launcher_loading_work_1.observeLauncherLoadingWork)(sim && sim.cLauncher3D) : null;
+        var stage = (0, loading_status_1.deriveLoadingStage)(signals);
+        var progress = null;
+        var activeWork = null;
+        if (work) {
+            if (work.completed >= work.total) {
+                stage = "finalizing";
+                progress = null;
+                activeWork = null;
+            }
+            else {
+                stage = work.stage;
+                progress = work.completed / work.total;
+                activeWork = work;
+            }
+        }
+        var frontEndPending = !signals.preloadDone && !signals.error;
+        var stallKey = frontEndPending
+            ? (activeWork ? activeWork.stage + ":" + activeWork.completed + "/" + activeWork.total : stage)
+            : null;
+        var now = Date.now();
+        if (stallKey === null) {
+            host.loadingStallKey = null;
+            host.loadingStallSinceMs = 0;
+        }
+        else if (stallKey !== host.loadingStallKey) {
+            host.loadingStallKey = stallKey;
+            host.loadingStallSinceMs = now;
+        }
+        else if (typeof host.loadingStallSinceMs === "number"
+            && now - host.loadingStallSinceMs >= loading_status_1.LAUNCHER_STALL_THRESHOLD_MS) {
+            stage = "launcher-stalled";
+            progress = null;
+            activeWork = null;
+        }
         loading = {
             visible: signals.loadingScreenVisible || !signals.preloadDone,
-            stage: work ? work.stage : (0, loading_status_1.deriveLoadingStage)(signals),
-            progress: work ? work.completed / work.total : null,
+            stage: stage,
+            progress: progress,
         };
-        if (work) {
-            loading.work = work;
+        if (activeWork) {
+            loading.work = activeWork;
         }
+    }
+    else {
+        host.loadingStallKey = null;
+        host.loadingStallSinceMs = 0;
     }
     return {
         phase: phase, activeViews: activeViews, locale: locale, loading: loading,
@@ -11085,6 +12925,7 @@ function preserveSplitDrawerScroll(doc) {
         { attr: "data-simoder-split-drawer", sel: "[data-simoder-split-drawer]" },
         { attr: "data-simoder-split-content", sel: "[data-simoder-split-content]" },
         { attr: "data-simoder-treetable-body", sel: "[data-simoder-treetable-body]" },
+        { attr: "data-simoder-scroll-panel", sel: "[data-simoder-scroll-panel]" },
     ];
     var saved = [];
     for (var s = 0; s < selectors.length; s += 1) {
@@ -11801,6 +13642,9 @@ function renderDeclarativeNode(host, doc, patchId, node, pushEvent) {
         el = doc.createElement("div");
         if (node.tone === "scroll") {
             el.className = "simoder-panel-scroll Panel_Recessed_Background";
+            if (node && node.id) {
+                el.setAttribute("data-simoder-scroll-panel", JSON.stringify([patchId, node.id]));
+            }
         }
         else {
             el.className = "simoder-panel"
@@ -11867,6 +13711,108 @@ function renderDeclarativeNode(host, doc, patchId, node, pushEvent) {
     return el;
 }
   },
+  "./region-upgrade": function(exports, module, require) {
+"use strict";
+/**
+ * Region reload / upgrade view model and pure helpers for `Simoder-Base` (Gitea #191).
+ *
+ * Keeps all diffing, backup, and EGB patching in Rust (`simoder-d3d9` / `simoder-mods` /
+ * `simoder-formats`). This module shapes the dry-run preview, deposit-mask opt-in defaults,
+ * Full Reset consent guard, and post-apply banner/toast message for Region View and Mods UI.
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.classifyRegionTileStatus = classifyRegionTileStatus;
+exports.formatRegionTileGearTitle = formatRegionTileGearTitle;
+exports.isRegionUpgradeAllowedInPhase = isRegionUpgradeAllowedInPhase;
+exports.summarizeRegionUpgradePlan = summarizeRegionUpgradePlan;
+exports.buildRegionUpgradeRequest = buildRegionUpgradeRequest;
+exports.formatRegionUpgradeToast = formatRegionUpgradeToast;
+/**
+ * Classify a region save card's gear button state in the Regions list:
+ * - `"missing-mod"` (red): required region mod is uninstalled/disabled -> block card load.
+ * - `"outdated"` (yellow): save ledger/digest disagrees with installed region mod version.
+ * - `"ok"` (neutral): save matches the installed region mod (or vanilla region with no mod).
+ */
+function classifyRegionTileStatus(input) {
+    if (input.hasRegionMod && (!input.modInstalled || !input.modEnabled)) {
+        return "missing-mod";
+    }
+    if (input.isStale) {
+        return "outdated";
+    }
+    return "ok";
+}
+/**
+ * Tooltip/title text for the top-right region card gear button.
+ */
+function formatRegionTileGearTitle(status) {
+    if (status === "missing-mod") {
+        return "Required region mod is missing or disabled — interaction blocked. Click to manage mods.";
+    }
+    if (status === "outdated") {
+        return "Region save is outdated — click to manage mods or reload/upgrade region.";
+    }
+    return "Manage region mods";
+}
+/**
+ * Whether the current game phase allows invoking disk-level region upgrades.
+ * Allowed in `main_menu` and `region_view`; refused in `city_view` and `unknown`.
+ */
+function isRegionUpgradeAllowedInPhase(phase) {
+    return phase === "main_menu" || phase === "region_view";
+}
+/**
+ * Summarize a dry-run `RegionUpgradePlan` for UI buttons, badges, and preview rows.
+ */
+function summarizeRegionUpgradePlan(plan) {
+    var safeCount = plan.safeChanges.length;
+    var blockingCount = plan.blockingChanges.length;
+    var hasBlockingChanges = blockingCount > 0;
+    var missingUnitsTotal = plan.cities.reduce(function (sum, city) { return sum + city.missingUnitIds.length; }, 0);
+    var depositDiffCityCount = plan.cities.filter(function (city) { return city.depositMapsDiffer.length > 0; }).length;
+    var recommendedApplyDeposits = depositDiffCityCount > 0 && plan.cities.every(function (city) { return city.isFresh || city.depositMapsDiffer.length === 0; });
+    return {
+        canApplyNonDestructive: !hasBlockingChanges && (safeCount > 0 || plan.isStale),
+        hasBlockingChanges: hasBlockingChanges,
+        safeCount: safeCount,
+        blockingCount: blockingCount,
+        recommendedApplyDeposits: recommendedApplyDeposits,
+        missingUnitsTotal: missingUnitsTotal,
+        depositDiffCityCount: depositDiffCityCount,
+    };
+}
+/**
+ * Build the request payload for `region-upgrade` (`status` | `dry-run` | `apply` | `full-reset`).
+ * Fails closed when `full-reset` is requested without explicit confirmation.
+ */
+function buildRegionUpgradeRequest(params) {
+    var _a, _b, _c, _d, _e;
+    if (params.action !== "status" && !isRegionUpgradeAllowedInPhase(params.phase)) {
+        throw new Error("Region upgrade is not allowed while in '".concat(params.phase, "'"));
+    }
+    if (params.action === "full-reset" && params.confirmFullReset !== true) {
+        throw new Error("Full reset requires explicit user confirmation");
+    }
+    return {
+        op: "region-upgrade",
+        action: params.action,
+        phase: params.phase,
+        saveRegionId: (_a = params.saveRegionId) !== null && _a !== void 0 ? _a : null,
+        modId: (_b = params.modId) !== null && _b !== void 0 ? _b : null,
+        regionName: (_c = params.regionName) !== null && _c !== void 0 ? _c : null,
+        applyDepositMasks: (_d = params.applyDepositMasks) !== null && _d !== void 0 ? _d : null,
+        confirmFullReset: params.confirmFullReset === true,
+        reason: (_e = params.reason) !== null && _e !== void 0 ? _e : null,
+    };
+}
+/**
+ * Return the user-facing toast/banner text shown after a disk-level upgrade finishes.
+ */
+function formatRegionUpgradeToast(result) {
+    var base = "Upgraded ".concat(result.patchedCities.length, " cit").concat(result.patchedCities.length === 1 ? "y" : "ies", " (+").concat(result.appendedUnitsTotal, " link/proxy unit(s), ").concat(result.replacedDepositMapsTotal, " deposit map(s)). Backup: .simoder-backups/").concat(result.backupDir);
+    return result.reenterRequired ? "".concat(base, ". Re-enter the region to load the updated data.") : base;
+}
+  },
   "./scrui-adapter": function(exports, module, require) {
 "use strict";
 /**
@@ -11877,6 +13823,9 @@ function renderDeclarativeNode(host, doc, patchId, node, pushEvent) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.createNativeCloseButton = exports.createNativeIconButton = exports.attachNativeButtonBehavior = exports.iconButtonVariants = exports.ICON_REGISTRY = void 0;
 exports.getUiManager = getUiManager;
+exports.getTooltipManager = getTooltipManager;
+exports.setNativeControlTooltip = setNativeControlTooltip;
+exports.attachNativeTooltip = attachNativeTooltip;
 exports.forEachControl = forEachControl;
 exports.extractNativeAudioIds = extractNativeAudioIds;
 exports.playSoundById = playSoundById;
@@ -11901,6 +13850,100 @@ function nonEmptyString(raw) {
 function getUiManager() {
     var w = window;
     return w.gUIManager || (w.scrui && w.scrui.gUIManager) || null;
+}
+/**
+ * Resolve SimCity's live retail `scrui` tooltip manager from memory, when exposed.
+ */
+function getTooltipManager() {
+    var w = window;
+    var mgr = getUiManager();
+    return ((mgr && (mgr.mTooltipManager || mgr.mToolTipManager || mgr.mTooltip)) ||
+        w.gTooltipManager ||
+        w.gToolTipManager ||
+        (w.scrui && (w.scrui.gTooltipManager || w.scrui.cTooltipManager)) ||
+        null);
+}
+/**
+ * Apply tooltip text directly to a live `scrui` control through its native `SetTooltipText` API.
+ */
+function setNativeControlTooltip(ctrl, text) {
+    if (!ctrl || typeof ctrl.SetTooltipText !== "function") {
+        return false;
+    }
+    try {
+        ctrl.SetTooltipText(text ? String(text) : "");
+        return true;
+    }
+    catch (_e) {
+        return false;
+    }
+}
+/**
+ * Bind SimCity's retail tooltip system to a DOM element (without custom CSS popups):
+ * uses `ctrl.SetTooltipText` when `el.mControl` is a `scrui` control, or routes hover
+ * enter/leave through the live retail tooltip manager when present.
+ */
+function attachNativeTooltip(el, text) {
+    if (!el) {
+        return;
+    }
+    var label = text ? String(text) : "";
+    var anyEl = el;
+    anyEl.__simoderTooltipText = label;
+    // 1. Direct `scrui` control binding if attached.
+    if (anyEl.mControl && setNativeControlTooltip(anyEl.mControl, label)) {
+        return;
+    }
+    // 2. Retail tooltip manager hover bridge (no duplicate listeners on re-sync).
+    if (anyEl.__simoderTooltipBound) {
+        return;
+    }
+    anyEl.__simoderTooltipBound = true;
+    var show = function () {
+        var current = anyEl.__simoderTooltipText;
+        if (!current) {
+            return;
+        }
+        var tipMgr = getTooltipManager();
+        if (!tipMgr) {
+            return;
+        }
+        try {
+            if (typeof tipMgr.ShowTooltip === "function") {
+                tipMgr.ShowTooltip(current, el);
+            }
+            else if (typeof tipMgr.SetTooltipText === "function") {
+                tipMgr.SetTooltipText(current);
+                if (typeof tipMgr.Show === "function") {
+                    tipMgr.Show(el);
+                }
+            }
+        }
+        catch (_e) {
+            // Retail tooltip manager API differs in this view; never fall back to fake CSS.
+        }
+    };
+    var hide = function () {
+        var tipMgr = getTooltipManager();
+        if (!tipMgr) {
+            return;
+        }
+        try {
+            if (typeof tipMgr.HideTooltip === "function") {
+                tipMgr.HideTooltip();
+            }
+            else if (typeof tipMgr.Hide === "function") {
+                tipMgr.Hide();
+            }
+        }
+        catch (_e) {
+            // Ignore hide errors from detached tooltip manager.
+        }
+    };
+    if (typeof el.addEventListener === "function") {
+        el.addEventListener("mouseover", show, false);
+        el.addEventListener("mouseout", hide, false);
+    }
 }
 /**
  * Walk live `scrui` controls in memory (including hidden dialog/window controls)
@@ -12352,11 +14395,36 @@ function applyShiftedHeight(host, ctrl, baseHeight, heightDelta) {
  * alias for `"intro.skip"` during the transition.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.UI_ACTION_INTRO_SKIP = void 0;
+exports.UI_ACTION_HUD_HIDDEN = exports.UI_ACTION_INTRO_SKIP = void 0;
 exports.requestsIntroSkip = requestsIntroSkip;
 exports.applyUiActions = applyUiActions;
 /** Generic mod-requested UI action id that skips the startup intro movie. */
 exports.UI_ACTION_INTRO_SKIP = "intro.skip";
+/** Generic mod-requested UI action id that hides the native game HUD (keeping Simoder modals/keybinds active). */
+exports.UI_ACTION_HUD_HIDDEN = "simoder.hud.hidden";
+var HUD_HIDDEN_STYLE_ID = "simoder-hud-hidden-style";
+var HUD_HIDDEN_CSS = "body > *:not(#simoder-ui-root):not(#simoder-modal-root) { visibility: hidden !important; pointer-events: none !important; }";
+/** Sync the optional HUD-hidden stylesheet from `packet.uiActions["simoder.hud.hidden"]`. */
+function applyHudHidden(packet) {
+    var doc = (typeof document !== "undefined" ? document : null);
+    if (!doc) {
+        return;
+    }
+    var actions = packet && packet.uiActions && typeof packet.uiActions === "object" ? packet.uiActions : null;
+    var shouldHide = Boolean(actions && actions[exports.UI_ACTION_HUD_HIDDEN] === true);
+    var existing = doc.getElementById(HUD_HIDDEN_STYLE_ID);
+    if (shouldHide) {
+        if (!existing && doc.head) {
+            var style = doc.createElement("style");
+            style.id = HUD_HIDDEN_STYLE_ID;
+            style.textContent = HUD_HIDDEN_CSS;
+            doc.head.appendChild(style);
+        }
+    }
+    else if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+    }
+}
 /** Whether the packet requests skipping the startup intro movie. */
 function requestsIntroSkip(packet) {
     if (!packet || typeof packet !== "object") {
@@ -12369,10 +14437,11 @@ function requestsIntroSkip(packet) {
     return packet.skipIntro === true;
 }
 /**
- * Apply the requested intro-skip behavior in the game page. Returns `true` when the request was
- * present and the game globals were reachable; all game behavior stays in this Base module.
+ * Apply the requested UI actions in the game page (`simoder.hud.hidden` and `intro.skip`).
+ * Returns `true` when intro-skip was present and game globals were reachable.
  */
 function applyUiActions(host, packet) {
+    applyHudHidden(packet);
     if (!requestsIntroSkip(packet)) {
         return false;
     }
@@ -12647,7 +14716,7 @@ function attachLiveSliderBehavior(cfg) {
     };
 }
   },
-  "./styles.css": function(exports, module) { module.exports = { __esModule: true, default: "/* Clean-room Simoder layout & slot geometry primitives (visuals come exclusively from SimCity CSS & scrui) */ [data-simoder-slot],[data-simoder-slot] *,[data-simoder-slot] *:focus,[data-simoder-slot] *:active,.simoder-modal-slot,.simoder-modal-slot *,.simoder-modal-slot *:focus,.simoder-modal-slot *:active,.simoder-region-tile-btn,.simoder-region-tile-btn:focus,.simoder-region-tile-btn:active,.simoder-close-btn,.simoder-close-btn:focus,.simoder-icon-btn,.simoder-icon-btn:focus{outline:none !important;outline-width:0 !important;-webkit-tap-highlight-color:rgba(0,0,0,0);} .simoder-slot-launcher{position:fixed;left:305px;bottom:8px;z-index:10;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;} .simoder-slot-launcher>*{pointer-events:auto;display:inline-block;margin:0 4px;} .simoder-slot-hub{position:fixed;left:44px;bottom:84px;z-index:99980;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;display:none;} .simoder-slot-region{position:fixed;z-index:99982;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;display:none;} .simoder-region-tile-btn{position:absolute;right:6px;bottom:6px;z-index:25;padding:3px 9px;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;font-size:11px;font-weight:bold;text-transform:uppercase;letter-spacing:0.3px;border:1px solid #95a0ac;cursor:inherit;outline:none;} .simoder-slot-ingame{position:fixed;z-index:99980;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;display:none;} .simoder-slot-hud-top{position:fixed;top:10px;left:50%;margin-left:-240px;width:480px;z-index:15000;pointer-events:none;text-align:center;} .simoder-slot-hud-top>*{pointer-events:auto;display:inline-block;margin:0 4px;} .simoder-slot-hud-dock{position:fixed;left:16px;top:120px;z-index:15000;pointer-events:auto;} .simoder-slot-hud-windows{position:fixed;left:0;top:0;width:0;height:0;z-index:18000;pointer-events:none;} .simoder-modal-slot{position:fixed;top:0;left:0;right:0;bottom:0;z-index:99990;background:rgba(18,22,26,0.68);font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;overflow:hidden;} .simoder-modal{position:fixed;top:28px;left:50%;width:620px;margin-left:-310px;overflow:hidden;box-sizing:border-box;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;} .simoder-window{position:fixed;min-width:260px;min-height:140px;overflow:hidden;box-sizing:border-box;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;pointer-events:auto;} .simoder-window-header{position:relative;height:32px;line-height:32px;padding:0 58px 0 12px;cursor:default;-webkit-user-select:none;user-select:none;} .simoder-window-body{padding:10px 12px;overflow-y:auto;box-sizing:border-box;} .simoder-modal-header{position:relative;height:40px;line-height:40px;padding:0 44px;box-sizing:border-box;} .simoder-modal-title{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-modal-title-selectable{-webkit-user-select:text;user-select:text;cursor:text;} .simoder-close-btn,.simoder-icon-btn{position:absolute;top:8px;right:8px;left:auto;bottom:auto;width:22px;height:22px;margin:0;padding:0;display:block;z-index:10;cursor:inherit;pointer-events:auto;outline:none;-webkit-user-select:none;box-sizing:border-box;} .simoder-modal-header>.simoder-close-btn{top:9px;right:10px;} .simoder-modal-header>.simoder-minimize-btn{top:9px;right:36px;} .simoder-window-header>.simoder-close-btn{top:5px;right:6px;} .simoder-window-header>.simoder-minimize-btn{top:5px;right:32px;} .simoder-close-btn-inline{position:relative;top:auto;right:auto;display:inline-block;vertical-align:middle;} .simoder-close-btn-disabled{opacity:0.6;} .simoder-icon-btn-round{-webkit-border-radius:9999px;border-radius:9999px;} .simoder-icon-btn-square{-webkit-border-radius:4px;border-radius:4px;} .simoder-icon-btn-sm{width:18px;height:18px;line-height:16px;font-size:12px;} .simoder-icon-btn-md{width:22px;height:22px;line-height:20px;font-size:15px;} .simoder-icon-btn-lg{width:28px;height:28px;line-height:26px;font-size:18px;} .simoder-icon-btn-img{display:block;width:100%;height:100%;pointer-events:none;} .simoder-window-controls{position:absolute;top:5px;right:6px;display:inline-block;vertical-align:middle;white-space:nowrap;} .simoder-window-controls>.simoder-icon-btn{position:relative;top:auto;right:auto;display:inline-block;vertical-align:middle;margin-left:4px;} .simoder-window-controls-inline{position:relative;top:auto;right:auto;} .simoder-has-close-btn{position:relative;padding-right:34px;} .simoder-close-btn-glyph,.simoder-icon-btn-glyph{display:block;line-height:inherit;text-align:center;pointer-events:none;} .simoder-modal-body{position:absolute;top:40px;left:0;right:0;bottom:46px;padding:10px 14px;overflow-y:auto;box-sizing:border-box;} .simoder-modal-body-nofooter{bottom:0;} .simoder-modal-footer{position:absolute;left:0;right:0;bottom:0;height:46px;padding:9px 14px;text-align:right;box-sizing:border-box;} .simoder-modal-footer .simoder-row{margin:0;} .simoder-modal-footer .simoder-row>*{margin-right:0;margin-left:8px;} .simoder-panel{position:static;padding:8px 10px;margin:6px 0;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-panel-scroll{max-height:260px;overflow-y:auto;padding:6px;margin:6px 0 0 0;box-sizing:border-box;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-panel-scroll>.simoder-panel:first-child{margin-top:0;} .simoder-panel-scroll>.simoder-panel:last-child{margin-bottom:0;} .simoder-panel-danger{border-left:4px solid #c93d32;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-row{margin:5px 0;} .simoder-row>*{display:inline-block;vertical-align:middle;margin-right:8px;} .simoder-row>.simoder-close-btn{display:block;margin-right:0;} .simoder-row>.simoder-close-btn-inline{display:inline-block;margin-right:6px;} .simoder-badge{position:relative;z-index:2;background:#d94235;color:#ffffff;-webkit-border-radius:9px;border-radius:9px;padding:1px 6px;margin-left:6px;font-size:10px;font-weight:bold;vertical-align:middle;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-notification-indicator{position:absolute;top:-4px;right:-4px;min-width:8px;height:8px;padding:0 3px;line-height:8px;margin-left:0;pointer-events:none;} .simoder-badge-ok{background:#2d9620;} .simoder-badge-muted{background:#667788;} .simoder-text{margin-bottom:4px;text-align:left;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-text-muted{margin-bottom:4px;word-break:break-word;text-align:left;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-text-title{margin-bottom:4px;text-align:left;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-text-danger{color:#b91c1c;font-weight:bold;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-text-code{font-family:\"Lucida Typewriter Std\",Consolas,monospace;font-size:12px;line-height:17px;white-space:pre-wrap;word-break:break-word;padding:8px 10px;-webkit-user-select:text;user-select:text;cursor:text;} .simoder-text-selectable{-webkit-user-select:text;user-select:text;cursor:text;} .simoder-divider{width:100%;height:2px;margin:6px 0;} .simoder-field{margin:6px 0;} .simoder-field-label{margin-bottom:3px;text-align:left;} .simoder-native-input{width:100%;height:100%;margin:0;padding:0 8px;border:0;outline:none;box-sizing:border-box;-webkit-user-select:text !important;user-select:text !important;pointer-events:auto !important;} .simoder-tab-bar{margin-bottom:8px;} .simoder-mods-tabs .simoder-tab-bar{padding:3px 0;} .simoder-pagination-dots{text-align:center;margin:6px 0;} .simoder-dot-btn{display:inline-block;width:10px;height:10px;padding:0;margin:0 4px;border:1px solid #8a96a3;-webkit-border-radius:9999px;border-radius:9999px;background:#d0d7de;cursor:inherit;outline:none;} .simoder-dot-btn-active{width:12px;height:12px;background:#20a4ea;border-color:#0d80c4;} .simoder-hud-dock{padding:6px;} .simoder-app-window-slot{position:relative;width:100%;height:100%;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;overflow:hidden;box-sizing:border-box;border:1px solid #5a6672;-webkit-box-shadow:inset 0 0 0 1px rgba(255,255,255,0.65);box-shadow:inset 0 0 0 1px rgba(255,255,255,0.65);-webkit-border-radius:0;border-radius:0;background:#eaeef2;} .simoder-sharp-surface,.simoder-sharp-header{-webkit-border-radius:0 !important;border-radius:0 !important;} .simoder-launcher-shell{position:relative;width:100%;height:100%;overflow:hidden;box-sizing:border-box;-webkit-border-radius:0;border-radius:0;} .simoder-launcher-shell-body{position:absolute;top:34px;left:0;right:0;bottom:0;overflow:hidden;box-sizing:border-box;} .simoder-custom-appbar{position:relative;width:100%;z-index:20;box-sizing:border-box;border-bottom:1px solid #9aa6b2;-webkit-user-select:none;user-select:none;} .simoder-custom-appbar-top{position:relative;height:33px;line-height:33px;padding:0 150px 0 12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:default;} .simoder-custom-appbar-title{display:inline-block;vertical-align:middle;font-weight:bold;} .simoder-custom-appbar-toolbar{padding:6px 10px;border-top:1px solid rgba(140,153,166,0.45);background:rgba(240,244,247,0.85);} .simoder-custom-appbar-toolbar .simoder-row{margin:0;} .simoder-window-controls-tray{position:absolute;top:0;right:0;z-index:25;} .simoder-custom-btn,.simoder-custom-round-btn{-webkit-user-select:none;user-select:none;} .simoder-custom-btn-disabled,.simoder-custom-round-btn.simoder-close-btn-disabled{opacity:0.65;} .simoder-custom-combobox-sep-dark{background:rgba(128,128,128,0.45);} .simoder-custom-combobox-sep-light{background:rgba(255,255,255,0.75);} .simoder-combobox-portal{border:1px solid #5a6672;-webkit-box-shadow:0 4px 12px rgba(0,0,0,0.35);box-shadow:0 4px 12px rgba(0,0,0,0.35);background:#f2f5f8;} .simoder-combobox-option{padding:5px 10px;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;font-size:12px;color:#265e94;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid rgba(160,172,184,0.28);} .simoder-combobox-option-active{background:#dce9f5;color:#143e66;} .simoder-combobox-option-selected{font-weight:bold;background:#1ebcff;color:#ffffff;} .simoder-custom-slider-track{border:1px solid rgba(90,102,114,0.65);background:#bfc8d2;} .simoder-custom-slider-fill{background:#1ebcff;} .simoder-custom-progress-track{border:1px solid rgba(90,102,114,0.55);} .simoder-treetable{position:relative;width:100%;box-sizing:border-box;border:1px solid #8c99a6;background:#eef2f5;-webkit-border-radius:0;border-radius:0;outline:none;} .simoder-treetable-body{overflow-y:auto;overflow-x:hidden;max-height:360px;} .simoder-treetable-grid{width:100%;table-layout:fixed;border-collapse:collapse;border-spacing:0;} .simoder-treetable-thead th{position:sticky;top:0;z-index:3;background:#e3e8ee;border-bottom:1px solid #8c99a6;} .simoder-treetable-th{padding:5px 8px;font-size:11px;font-weight:bold;text-align:left;color:#265e94;border-right:1px solid rgba(140,153,166,0.45);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;box-sizing:border-box;} .simoder-treetable-th:last-child{border-right:none;} .simoder-treetable-row{cursor:pointer;background:#f7f9fb;} .simoder-treetable-row:hover{background:#e4eff8;} .simoder-treetable-row-active{background:#1ebcff !important;color:#ffffff !important;} .simoder-treetable-row-active .simoder-treetable-label,.simoder-treetable-row-active .simoder-treetable-cell-text{color:#ffffff !important;} .simoder-treetable-row-disabled{opacity:0.55;cursor:default;} .simoder-treetable-cell{padding:4px 8px;font-size:12px;color:#2d4862;border-right:1px solid rgba(140,153,166,0.42);border-bottom:1px solid rgba(140,153,166,0.35);vertical-align:middle;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;box-sizing:border-box;} .simoder-treetable-cell:last-child{border-right:none;} .simoder-treetable-tree-line{position:relative;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;box-sizing:border-box;} .simoder-treetable-expander{display:inline-block;width:16px;height:16px;line-height:16px;text-align:center;vertical-align:middle;margin-right:3px;cursor:pointer;} .simoder-treetable-expander-empty{cursor:default;} .simoder-treetable-label,.simoder-treetable-cell-text{vertical-align:middle;} .simoder-treetable-badge{position:absolute;right:2px;top:50%;margin-top:-8px;margin-left:0;} .simoder-checkbox-row{position:relative;width:100%;max-width:100%;min-height:28px;padding:4px 34px 4px 0;box-sizing:border-box;border-bottom:1px solid rgba(140,153,166,0.35);} .simoder-checkbox-label{display:inline-block;max-width:100%;line-height:20px;vertical-align:middle;word-wrap:break-word;} .simoder-accordion{width:100%;box-sizing:border-box;border:1px solid #8c99a6;background:#f4f6f8;} .simoder-accordion-item{border-bottom:1px solid rgba(140,153,166,0.45);} .simoder-accordion-item:last-child{border-bottom:none;} .simoder-accordion-header{position:relative;height:26px;line-height:26px;padding:0 28px 0 10px;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;-webkit-user-select:none;user-select:none;box-sizing:border-box;} .simoder-accordion-header-disabled{opacity:0.55;cursor:default;} .simoder-accordion-title{vertical-align:middle;} .simoder-accordion-body{padding:8px 10px;border-top:1px solid rgba(140,153,166,0.35);box-sizing:border-box;} .simoder-split-view{position:relative;width:100%;height:100%;min-height:420px;box-sizing:border-box;overflow:hidden;} .simoder-split-drawer-wrap{position:absolute;top:0;left:0;bottom:0;width:304px;overflow:hidden;padding:8px;box-sizing:border-box;border-right:1px solid #9aa6b2;-webkit-border-radius:0;border-radius:0;} .simoder-split-content-wrap{position:absolute;top:0;right:0;bottom:0;left:304px;overflow-y:auto;overflow-x:hidden;padding:10px 14px;box-sizing:border-box;-webkit-border-radius:0;border-radius:0;} .simoder-nav-drawer{position:relative;height:100%;padding:6px;margin:0;box-sizing:border-box;} .simoder-nav-drawer>.simoder-field{margin:0;width:100%;box-sizing:border-box;} .simoder-nav-drawer>.simoder-treetable{position:absolute;top:44px;left:6px;right:6px;bottom:6px;width:auto;margin-top:0;} .simoder-nav-drawer .simoder-treetable-body{position:absolute;top:0;left:0;right:0;bottom:0;max-height:none;} .simoder-split-content{padding:6px;margin:0;box-sizing:border-box;max-width:100%;} .simoder-tree-folder{margin:2px 0;} .simoder-tree-children,.simoder-tree-sub-children{margin-top:1px;} .simoder-preview-stage{position:relative;padding:18px;margin:8px 0;min-height:130px;max-width:100%;overflow-x:auto;box-sizing:border-box;} .simoder-btn>.simoder-custom-notification,.simoder-custom-btn>.simoder-custom-notification,.simoder-custom-tab>.simoder-custom-notification{position:absolute !important;top:-5px;right:-5px;z-index:4;pointer-events:none;} .simoder-custom-tabs-bar{margin-bottom:8px;} .simoder-preview-stage-dark{background:#182028;color:#e8eef4;} .simoder-preview-stage-contrast{background:#cfd8e3;color:#1f2b37;} .simoder-game-layout{position:relative;overflow:hidden;box-sizing:border-box;margin:4px 0;} .simoder-scrui-el{position:absolute;box-sizing:border-box;} .simoder-scrui-text{position:relative;width:100%;height:100%;overflow:hidden;} .pinTopLeft,.pinTop,.pinTopRight,.pinRight,.pinBottomRight,.pinBottom,.pinBottomLeft,.pinLeft,.pinCenter{position:absolute;pointer-events:none;} @-webkit-keyframes simoderFadeIn{from{opacity:0;}to{opacity:1;}} @-webkit-keyframes simoderSlideUp{from{opacity:0;-webkit-transform:translateY(8px);}to{opacity:1;-webkit-transform:translateY(0);}} @-webkit-keyframes simoderSlideDown{from{opacity:0;-webkit-transform:translateY(-8px);}to{opacity:1;-webkit-transform:translateY(0);}} @-webkit-keyframes simoderScaleIn{from{opacity:0;-webkit-transform:scale(0.94);}to{opacity:1;-webkit-transform:scale(1);}} .simoder-anim-fade{-webkit-animation:simoderFadeIn 180ms ease-out;} .simoder-anim-slide-up{-webkit-animation:simoderSlideUp 220ms ease-out;} .simoder-anim-slide-down{-webkit-animation:simoderSlideDown 220ms ease-out;} .simoder-anim-scale{-webkit-animation:simoderScaleIn 180ms ease-out;} .block{display:block;}.inline-block{display:inline-block;}.hidden{display:none;} .text-left{text-align:left;}.text-center{text-align:center;}.text-right{text-align:right;} .font-bold{font-weight:bold;}.font-normal{font-weight:normal;}.uppercase{text-transform:uppercase;} .text-xs{font-size:11px;}.text-sm{font-size:12px;}.text-base{font-size:14px;} .truncate{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;} .w-full{width:100%;box-sizing:border-box;}.w-half{width:50%;box-sizing:border-box;} .rounded-none{-webkit-border-radius:0;border-radius:0;}.rounded-sm{-webkit-border-radius:2px;border-radius:2px;}.rounded-md{-webkit-border-radius:4px;border-radius:4px;}.rounded-full{-webkit-border-radius:999px;border-radius:999px;} .opacity-50{opacity:0.5;}.opacity-75{opacity:0.75;}.opacity-100{opacity:1;} .p-0{padding:0;}.p-1{padding:4px;}.p-2{padding:8px;}.p-3{padding:12px;}.p-4{padding:16px;} .px-0{padding-left:0;padding-right:0;}.px-1{padding-left:4px;padding-right:4px;}.px-2{padding-left:8px;padding-right:8px;}.px-3{padding-left:12px;padding-right:12px;}.px-4{padding-left:16px;padding-right:16px;} .py-0{padding-top:0;padding-bottom:0;}.py-1{padding-top:4px;padding-bottom:4px;}.py-2{padding-top:8px;padding-bottom:8px;}.py-3{padding-top:12px;padding-bottom:12px;}.py-4{padding-top:16px;padding-bottom:16px;} .m-0{margin:0;}.m-1{margin:4px;}.m-2{margin:8px;}.m-3{margin:12px;}.m-4{margin:16px;} .mt-0{margin-top:0;}.mt-1{margin-top:4px;}.mt-2{margin-top:8px;}.mt-3{margin-top:12px;}.mt-4{margin-top:16px;} .mb-0{margin-bottom:0;}.mb-1{margin-bottom:4px;}.mb-2{margin-bottom:8px;}.mb-3{margin-bottom:12px;}.mb-4{margin-bottom:16px;} .ml-0{margin-left:0;}.ml-1{margin-left:4px;}.ml-2{margin-left:8px;}.ml-3{margin-left:12px;}.ml-4{margin-left:16px;} .mr-0{margin-right:0;}.mr-1{margin-right:4px;}.mr-2{margin-right:8px;}.mr-3{margin-right:12px;}.mr-4{margin-right:16px;} .gap-1>*{margin-right:4px;}.gap-2>*{margin-right:8px;}.gap-3>*{margin-right:12px;}.gap-4>*{margin-right:16px;} .simoder-slot-loading{position:fixed;left:50%;bottom:30px;-webkit-transform:translateX(-50%);transform:translateX(-50%);z-index:99985;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;pointer-events:none;text-align:center;min-width:260px;} .simoder-slot-loading[data-simoder-city-loading]{bottom:auto;-webkit-transform:translate(-50%,-50%);transform:translate(-50%,-50%);box-sizing:border-box;padding:8px 12px 5px;background:rgba(16,28,34,.88);border-radius:4px;} .simoder-slot-loading .simoder-native-control *{pointer-events:none!important;} .simoder-loading-status-text{font-size:13px;color:#e8eef4;text-shadow:0 1px 2px rgba(0,0,0,0.8);margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;} .simoder-loading-status-percent{font-size:12px;color:#bfe0ff;margin-top:5px;font-weight:bold;} .simoder-progress-indeterminate{-webkit-animation:simoderLoadingPulse 1.1s ease-in-out infinite alternate;} @-webkit-keyframes simoderLoadingPulse{from{opacity:0.55;}to{opacity:1;}}" }; }
+  "./styles.css": function(exports, module) { module.exports = { __esModule: true, default: "/* Clean-room Simoder layout & slot geometry primitives (visuals come exclusively from SimCity CSS & scrui) */ [data-simoder-slot],[data-simoder-slot] *,[data-simoder-slot] *:focus,[data-simoder-slot] *:active,.simoder-modal-slot,.simoder-modal-slot *,.simoder-modal-slot *:focus,.simoder-modal-slot *:active,.simoder-region-tile-btn,.simoder-region-tile-btn:focus,.simoder-region-tile-btn:active,.simoder-close-btn,.simoder-close-btn:focus,.simoder-icon-btn,.simoder-icon-btn:focus{outline:none !important;outline-width:0 !important;-webkit-tap-highlight-color:rgba(0,0,0,0);} .simoder-slot-launcher{position:fixed;left:305px;bottom:8px;z-index:10;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;} .simoder-slot-launcher>*{pointer-events:auto;display:inline-block;margin:0 4px;} .simoder-slot-hub{position:fixed;left:44px;bottom:84px;z-index:99980;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;display:none;} .simoder-slot-region{position:fixed;z-index:99982;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;display:none;} .simoder-region-tile-actions{position:absolute;right:6px;top:48px;z-index:25;display:block;text-align:right;white-space:nowrap;pointer-events:none;} .simoder-region-tile-actions>.simoder-icon-btn{position:relative;top:auto;right:auto;display:inline-block;vertical-align:middle;margin-left:4px;pointer-events:auto;box-shadow:0 1px 3px rgba(0,0,0,0.45);border:1px solid #95a0ac;background:-webkit-linear-gradient(top,#f7fafd 0%,#d7e2ec 100%);padding:0;} .simoder-region-tile-actions>.simoder-icon-btn.cButtonRollover{background:-webkit-linear-gradient(top,#ffffff 0%,#e5eff8 100%);border-color:#4aa3df;} .simoder-region-tile-actions>.simoder-icon-btn.cButtonDown{background:-webkit-linear-gradient(top,#cdd8e3 0%,#e6eef5 100%);} .simoder-region-tile-btn--outdated{background:-webkit-linear-gradient(top,#ffe066 0%,#f5c518 100%) !important;border-color:#9e7b00 !important;} .simoder-region-tile-btn--missing-mod{background:-webkit-linear-gradient(top,#ef5350 0%,#c62828 100%) !important;border-color:#7f1d1d !important;} [data-simoder-region-blocked=\"true\"]{opacity:0.65;cursor:not-allowed;} [data-simoder-region-blocked=\"true\"] .simoder-region-tile-actions{opacity:1;pointer-events:none;} [data-simoder-region-blocked=\"true\"] .simoder-region-tile-btn{opacity:1;cursor:pointer;pointer-events:auto;} .simoder-slot-ingame{position:fixed;z-index:99980;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;display:none;} .simoder-slot-hud-top{position:fixed;top:10px;left:50%;margin-left:-240px;width:480px;z-index:15000;pointer-events:none;text-align:center;} .simoder-slot-hud-top>*{pointer-events:auto;display:inline-block;margin:0 4px;} .simoder-slot-hud-dock{position:fixed;left:16px;top:120px;z-index:15000;pointer-events:auto;} .simoder-drawer-sidepanel{position:absolute;left:20px;top:-80px;width:336px;height:164px;z-index:12;padding:8px 10px;box-sizing:border-box;overflow:hidden;pointer-events:auto;background:transparent;} .simoder-drawer-sidepanel .simoder-panel{margin:0;padding:0;background:transparent;border:none;} .simoder-drawer-sidepanel .simoder-row{margin:4px 0;white-space:nowrap;} .simoder-drawer-sidepanel .simoder-row>*{display:inline-block;vertical-align:middle;margin-right:8px;} .simoder-drawer-sidepanel .simoder-field{display:inline-block;vertical-align:middle;width:auto;margin:0 12px 4px 0;} .simoder-drawer-sidepanel .simoder-field-label{margin:0 0 1px 0;font-size:10px;line-height:12px;color:#265e94;font-weight:bold;} .simoder-native-drawer-panel{position:absolute;left:0;right:0;bottom:0;z-index:10;padding:8px 14px;box-sizing:border-box;white-space:nowrap;overflow-x:auto;overflow-y:hidden;pointer-events:auto;background:rgba(240,244,248,0.92);border-top:1px solid #9aa6b2;} .simoder-native-drawer-region{min-height:44px;} .simoder-slot-hud-windows{position:fixed;left:0;top:0;width:0;height:0;z-index:18000;pointer-events:none;} .simoder-modal-slot{position:fixed;top:0;left:0;right:0;bottom:0;z-index:99990;background:rgba(18,22,26,0.68);font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;overflow:hidden;} .simoder-modal{position:fixed;top:28px;left:50%;width:620px;margin-left:-310px;overflow:hidden;box-sizing:border-box;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;} .simoder-window{position:fixed;min-width:260px;min-height:140px;overflow:hidden;box-sizing:border-box;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;pointer-events:auto;} .simoder-window-header{position:relative;height:32px;line-height:32px;padding:0 58px 0 12px;cursor:default;-webkit-user-select:none;user-select:none;} .simoder-window-body{padding:10px 12px;overflow-y:auto;box-sizing:border-box;} .simoder-modal-header{position:relative;height:40px;line-height:40px;padding:0 44px;box-sizing:border-box;} .simoder-modal-title{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-modal-title-selectable{-webkit-user-select:text;user-select:text;cursor:text;} .simoder-close-btn,.simoder-icon-btn{position:absolute;top:8px;right:8px;left:auto;bottom:auto;width:22px;height:22px;margin:0;padding:0;display:block;z-index:10;cursor:inherit;pointer-events:auto;outline:none;-webkit-user-select:none;box-sizing:border-box;} .simoder-modal-header>.simoder-close-btn{top:9px;right:10px;} .simoder-modal-header>.simoder-minimize-btn{top:9px;right:36px;} .simoder-window-header>.simoder-close-btn{top:5px;right:6px;} .simoder-window-header>.simoder-minimize-btn{top:5px;right:32px;} .simoder-close-btn-inline{position:relative;top:auto;right:auto;display:inline-block;vertical-align:middle;} .simoder-close-btn-disabled{opacity:0.6;} .simoder-icon-btn-round{-webkit-border-radius:9999px;border-radius:9999px;} .simoder-icon-btn-square{-webkit-border-radius:4px;border-radius:4px;} .simoder-icon-btn-sm{width:18px;height:18px;line-height:16px;font-size:12px;} .simoder-icon-btn-md{width:22px;height:22px;line-height:20px;font-size:15px;} .simoder-icon-btn-lg{width:28px;height:28px;line-height:26px;font-size:18px;} .simoder-icon-btn-img{display:block;width:100%;height:100%;pointer-events:none;} .simoder-window-controls{position:absolute;top:5px;right:6px;display:inline-block;vertical-align:middle;white-space:nowrap;} .simoder-window-controls>.simoder-icon-btn{position:relative;top:auto;right:auto;display:inline-block;vertical-align:middle;margin-left:4px;} .simoder-window-controls-inline{position:relative;top:auto;right:auto;} .simoder-has-close-btn{position:relative;padding-right:34px;} .simoder-close-btn-glyph,.simoder-icon-btn-glyph{display:block;line-height:inherit;text-align:center;pointer-events:none;} .simoder-modal-body{position:absolute;top:40px;left:0;right:0;bottom:46px;padding:10px 14px;overflow-y:auto;box-sizing:border-box;} .simoder-modal-body-nofooter{bottom:0;} .simoder-modal-footer{position:absolute;left:0;right:0;bottom:0;height:46px;padding:9px 14px;text-align:right;box-sizing:border-box;} .simoder-modal-footer .simoder-row{margin:0;} .simoder-modal-footer .simoder-row>*{margin-right:0;margin-left:8px;} .simoder-panel{position:static;padding:8px 10px;margin:6px 0;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-panel-scroll{max-height:260px;overflow-y:auto;padding:6px;margin:6px 0 0 0;box-sizing:border-box;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-panel-scroll>.simoder-panel:first-child{margin-top:0;} .simoder-panel-scroll>.simoder-panel:last-child{margin-bottom:0;} .simoder-panel-danger{border-left:4px solid #c93d32;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-row{margin:5px 0;} .simoder-row>*{display:inline-block;vertical-align:middle;margin-right:8px;} .simoder-row>.simoder-close-btn{display:block;margin-right:0;} .simoder-row>.simoder-close-btn-inline{display:inline-block;margin-right:6px;} .simoder-badge{position:relative;z-index:2;background:#d94235;color:#ffffff;-webkit-border-radius:9px;border-radius:9px;padding:1px 6px;margin-left:6px;font-size:10px;font-weight:bold;vertical-align:middle;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-notification-indicator{position:absolute;top:-4px;right:-4px;min-width:8px;height:8px;padding:0 3px;line-height:8px;margin-left:0;pointer-events:none;} .simoder-badge-ok{background:#2d9620;} .simoder-badge-muted{background:#667788;} .simoder-text{margin-bottom:4px;text-align:left;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-text-muted{margin-bottom:4px;word-break:break-word;text-align:left;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-text-title{margin-bottom:4px;text-align:left;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-text-danger{color:#b91c1c;font-weight:bold;-webkit-user-select:none;user-select:none;cursor:default;} .simoder-text-code{font-family:\"Lucida Typewriter Std\",Consolas,monospace;font-size:12px;line-height:17px;white-space:pre-wrap;word-break:break-word;padding:8px 10px;-webkit-user-select:text;user-select:text;cursor:text;} .simoder-text-selectable{-webkit-user-select:text;user-select:text;cursor:text;} .simoder-divider{width:100%;height:2px;margin:6px 0;} .simoder-field{margin:6px 0;} .simoder-field-label{margin-bottom:3px;text-align:left;} .simoder-native-input{width:100%;height:100%;margin:0;padding:0 8px;border:0;outline:none;box-sizing:border-box;-webkit-user-select:text !important;user-select:text !important;pointer-events:auto !important;} .simoder-tab-bar{margin-bottom:8px;} .simoder-mods-tabs .simoder-tab-bar{padding:3px 0;} .simoder-pagination-dots{text-align:center;margin:6px 0;} .simoder-dot-btn{display:inline-block;width:10px;height:10px;padding:0;margin:0 4px;border:1px solid #8a96a3;-webkit-border-radius:9999px;border-radius:9999px;background:#d0d7de;cursor:inherit;outline:none;} .simoder-dot-btn-active{width:12px;height:12px;background:#20a4ea;border-color:#0d80c4;} .simoder-hud-dock{padding:6px;} .simoder-app-window-slot{position:relative;width:100%;height:100%;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;overflow:hidden;box-sizing:border-box;border:1px solid #5a6672;-webkit-box-shadow:inset 0 0 0 1px rgba(255,255,255,0.65);box-shadow:inset 0 0 0 1px rgba(255,255,255,0.65);-webkit-border-radius:0;border-radius:0;background:#eaeef2;} .simoder-sharp-surface,.simoder-sharp-header{-webkit-border-radius:0 !important;border-radius:0 !important;} .simoder-launcher-shell{position:relative;width:100%;height:100%;overflow:hidden;box-sizing:border-box;-webkit-border-radius:0;border-radius:0;} .simoder-launcher-shell-body{position:absolute;top:34px;left:0;right:0;bottom:0;overflow:hidden;box-sizing:border-box;} .simoder-custom-appbar{position:relative;width:100%;z-index:20;box-sizing:border-box;border-bottom:1px solid #9aa6b2;-webkit-user-select:none;user-select:none;} .simoder-custom-appbar-top{position:relative;height:33px;line-height:33px;padding:0 150px 0 12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:default;} .simoder-custom-appbar-title{display:inline-block;vertical-align:middle;font-weight:bold;} .simoder-custom-appbar-toolbar{padding:6px 10px;border-top:1px solid rgba(140,153,166,0.45);background:rgba(240,244,247,0.85);} .simoder-custom-appbar-toolbar .simoder-row{margin:0;} .simoder-window-controls-tray{position:absolute;top:0;right:0;z-index:25;} .simoder-custom-btn,.simoder-custom-round-btn{-webkit-user-select:none;user-select:none;} .simoder-custom-btn-disabled,.simoder-custom-round-btn.simoder-close-btn-disabled{opacity:0.65;} .simoder-custom-combobox-sep-dark{background:rgba(128,128,128,0.45);} .simoder-custom-combobox-sep-light{background:rgba(255,255,255,0.75);} .simoder-combobox-portal{border:1px solid #5a6672;-webkit-box-shadow:0 4px 12px rgba(0,0,0,0.35);box-shadow:0 4px 12px rgba(0,0,0,0.35);background:#f2f5f8;} .simoder-combobox-option{padding:5px 10px;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;font-size:12px;color:#265e94;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid rgba(160,172,184,0.28);} .simoder-combobox-option-active{background:#dce9f5;color:#143e66;} .simoder-combobox-option-selected{font-weight:bold;background:#1ebcff;color:#ffffff;} .simoder-custom-slider-track{border:1px solid rgba(90,102,114,0.65);background:#bfc8d2;} .simoder-custom-slider-fill{background:#1ebcff;} .simoder-custom-progress-track{border:1px solid rgba(90,102,114,0.55);} .simoder-treetable{position:relative;width:100%;box-sizing:border-box;border:1px solid #8c99a6;background:#eef2f5;-webkit-border-radius:0;border-radius:0;outline:none;} .simoder-treetable-body{overflow-y:auto;overflow-x:hidden;max-height:360px;} .simoder-treetable-grid{width:100%;table-layout:fixed;border-collapse:collapse;border-spacing:0;} .simoder-treetable-thead th{position:sticky;top:0;z-index:3;background:#e3e8ee;border-bottom:1px solid #8c99a6;} .simoder-treetable-th{padding:5px 8px;font-size:11px;font-weight:bold;text-align:left;color:#265e94;border-right:1px solid rgba(140,153,166,0.45);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;box-sizing:border-box;} .simoder-treetable-th:last-child{border-right:none;} .simoder-treetable-row{cursor:pointer;background:#f7f9fb;} .simoder-treetable-row:hover{background:#e4eff8;} .simoder-treetable-row-active{background:#1ebcff !important;color:#ffffff !important;} .simoder-treetable-row-active .simoder-treetable-label,.simoder-treetable-row-active .simoder-treetable-cell-text{color:#ffffff !important;} .simoder-treetable-row-disabled{opacity:0.55;cursor:default;} .simoder-treetable-cell{padding:4px 8px;font-size:12px;color:#2d4862;border-right:1px solid rgba(140,153,166,0.42);border-bottom:1px solid rgba(140,153,166,0.35);vertical-align:middle;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;box-sizing:border-box;} .simoder-treetable-cell:last-child{border-right:none;} .simoder-treetable-tree-line{position:relative;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;box-sizing:border-box;} .simoder-treetable-expander{display:inline-block;width:16px;height:16px;line-height:16px;text-align:center;vertical-align:middle;margin-right:3px;cursor:pointer;} .simoder-treetable-expander-empty{cursor:default;} .simoder-treetable-label,.simoder-treetable-cell-text{vertical-align:middle;} .simoder-treetable-badge{position:absolute;right:2px;top:50%;margin-top:-8px;margin-left:0;} .simoder-checkbox-row{position:relative;width:100%;max-width:100%;min-height:28px;padding:4px 34px 4px 0;box-sizing:border-box;border-bottom:1px solid rgba(140,153,166,0.35);} .simoder-checkbox-label{display:inline-block;max-width:100%;line-height:20px;vertical-align:middle;word-wrap:break-word;} .simoder-accordion{width:100%;box-sizing:border-box;border:1px solid #8c99a6;background:#f4f6f8;} .simoder-accordion-item{border-bottom:1px solid rgba(140,153,166,0.45);} .simoder-accordion-item:last-child{border-bottom:none;} .simoder-accordion-header{position:relative;height:26px;line-height:26px;padding:0 28px 0 10px;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;-webkit-user-select:none;user-select:none;box-sizing:border-box;} .simoder-accordion-header-disabled{opacity:0.55;cursor:default;} .simoder-accordion-title{vertical-align:middle;} .simoder-accordion-body{padding:8px 10px;border-top:1px solid rgba(140,153,166,0.35);box-sizing:border-box;} .simoder-split-view{position:relative;width:100%;height:100%;min-height:420px;box-sizing:border-box;overflow:hidden;} .simoder-split-drawer-wrap{position:absolute;top:0;left:0;bottom:0;width:304px;overflow:hidden;padding:8px;box-sizing:border-box;border-right:1px solid #9aa6b2;-webkit-border-radius:0;border-radius:0;} .simoder-split-content-wrap{position:absolute;top:0;right:0;bottom:0;left:304px;overflow-y:auto;overflow-x:hidden;padding:10px 14px;box-sizing:border-box;-webkit-border-radius:0;border-radius:0;} .simoder-nav-drawer{position:relative;height:100%;padding:6px;margin:0;box-sizing:border-box;} .simoder-nav-drawer>.simoder-field{margin:0;width:100%;box-sizing:border-box;} .simoder-nav-drawer>.simoder-treetable{position:absolute;top:44px;left:6px;right:6px;bottom:6px;width:auto;margin-top:0;} .simoder-nav-drawer .simoder-treetable-body{position:absolute;top:0;left:0;right:0;bottom:0;max-height:none;} .simoder-split-content{padding:6px;margin:0;box-sizing:border-box;max-width:100%;} .simoder-tree-folder{margin:2px 0;} .simoder-tree-children,.simoder-tree-sub-children{margin-top:1px;} .simoder-preview-stage{position:relative;padding:18px;margin:8px 0;min-height:130px;max-width:100%;overflow-x:auto;box-sizing:border-box;} .simoder-btn>.simoder-custom-notification,.simoder-custom-btn>.simoder-custom-notification,.simoder-custom-tab>.simoder-custom-notification{position:absolute !important;top:-5px;right:-5px;z-index:4;pointer-events:none;} .simoder-custom-tabs-bar{margin-bottom:8px;} .simoder-preview-stage-dark{background:#182028;color:#e8eef4;} .simoder-preview-stage-contrast{background:#cfd8e3;color:#1f2b37;} .simoder-game-layout{position:relative;overflow:hidden;box-sizing:border-box;margin:4px 0;} .simoder-scrui-el{position:absolute;box-sizing:border-box;} .simoder-scrui-text{position:relative;width:100%;height:100%;overflow:hidden;} .pinTopLeft,.pinTop,.pinTopRight,.pinRight,.pinBottomRight,.pinBottom,.pinBottomLeft,.pinLeft,.pinCenter{position:absolute;pointer-events:none;} @-webkit-keyframes simoderFadeIn{from{opacity:0;}to{opacity:1;}} @-webkit-keyframes simoderSlideUp{from{opacity:0;-webkit-transform:translateY(8px);}to{opacity:1;-webkit-transform:translateY(0);}} @-webkit-keyframes simoderSlideDown{from{opacity:0;-webkit-transform:translateY(-8px);}to{opacity:1;-webkit-transform:translateY(0);}} @-webkit-keyframes simoderScaleIn{from{opacity:0;-webkit-transform:scale(0.94);}to{opacity:1;-webkit-transform:scale(1);}} .simoder-anim-fade{-webkit-animation:simoderFadeIn 180ms ease-out;} .simoder-anim-slide-up{-webkit-animation:simoderSlideUp 220ms ease-out;} .simoder-anim-slide-down{-webkit-animation:simoderSlideDown 220ms ease-out;} .simoder-anim-scale{-webkit-animation:simoderScaleIn 180ms ease-out;} .block{display:block;}.inline-block{display:inline-block;}.hidden{display:none;} .text-left{text-align:left;}.text-center{text-align:center;}.text-right{text-align:right;} .font-bold{font-weight:bold;}.font-normal{font-weight:normal;}.uppercase{text-transform:uppercase;} .text-xs{font-size:11px;}.text-sm{font-size:12px;}.text-base{font-size:14px;} .truncate{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;} .w-full{width:100%;box-sizing:border-box;}.w-half{width:50%;box-sizing:border-box;} .rounded-none{-webkit-border-radius:0;border-radius:0;}.rounded-sm{-webkit-border-radius:2px;border-radius:2px;}.rounded-md{-webkit-border-radius:4px;border-radius:4px;}.rounded-full{-webkit-border-radius:999px;border-radius:999px;} .opacity-50{opacity:0.5;}.opacity-75{opacity:0.75;}.opacity-100{opacity:1;} .p-0{padding:0;}.p-1{padding:4px;}.p-2{padding:8px;}.p-3{padding:12px;}.p-4{padding:16px;} .px-0{padding-left:0;padding-right:0;}.px-1{padding-left:4px;padding-right:4px;}.px-2{padding-left:8px;padding-right:8px;}.px-3{padding-left:12px;padding-right:12px;}.px-4{padding-left:16px;padding-right:16px;} .py-0{padding-top:0;padding-bottom:0;}.py-1{padding-top:4px;padding-bottom:4px;}.py-2{padding-top:8px;padding-bottom:8px;}.py-3{padding-top:12px;padding-bottom:12px;}.py-4{padding-top:16px;padding-bottom:16px;} .m-0{margin:0;}.m-1{margin:4px;}.m-2{margin:8px;}.m-3{margin:12px;}.m-4{margin:16px;} .mt-0{margin-top:0;}.mt-1{margin-top:4px;}.mt-2{margin-top:8px;}.mt-3{margin-top:12px;}.mt-4{margin-top:16px;} .mb-0{margin-bottom:0;}.mb-1{margin-bottom:4px;}.mb-2{margin-bottom:8px;}.mb-3{margin-bottom:12px;}.mb-4{margin-bottom:16px;} .ml-0{margin-left:0;}.ml-1{margin-left:4px;}.ml-2{margin-left:8px;}.ml-3{margin-left:12px;}.ml-4{margin-left:16px;} .mr-0{margin-right:0;}.mr-1{margin-right:4px;}.mr-2{margin-right:8px;}.mr-3{margin-right:12px;}.mr-4{margin-right:16px;} .gap-1>*{margin-right:4px;}.gap-2>*{margin-right:8px;}.gap-3>*{margin-right:12px;}.gap-4>*{margin-right:16px;} .simoder-slot-loading{position:fixed;left:50%;bottom:30px;-webkit-transform:translateX(-50%);transform:translateX(-50%);z-index:99985;font-family:EAAGSimCityStdBk,Arial,Helvetica,sans-serif;pointer-events:none;text-align:center;min-width:260px;} .simoder-slot-loading[data-simoder-city-loading]{bottom:auto;-webkit-transform:translate(-50%,-50%);transform:translate(-50%,-50%);box-sizing:border-box;padding:8px 12px 5px;background:rgba(16,28,34,.88);border-radius:4px;} .simoder-slot-loading .simoder-native-control *{pointer-events:none!important;} .simoder-loading-status-text{font-size:13px;color:#e8eef4;text-shadow:0 1px 2px rgba(0,0,0,0.8);margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;} .simoder-loading-status-percent{font-size:12px;color:#bfe0ff;margin-top:5px;font-weight:bold;} .simoder-progress-indeterminate{-webkit-animation:simoderLoadingPulse 1.1s ease-in-out infinite alternate;} @-webkit-keyframes simoderLoadingPulse{from{opacity:0.55;}to{opacity:1;}}" }; }
   };
   var __cache = {};
   function __normalize(baseId, request) {

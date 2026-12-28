@@ -3,7 +3,7 @@
  * Keeps `region.actions` hidden when no region preview/grid is active.
  */
 
-import { getUiManager } from "../scrui-adapter";
+import { attachNativeTooltip, getUiManager } from "../scrui-adapter";
 import {
     findRegionWindowRoot,
     hideRegionActions,
@@ -16,6 +16,33 @@ import {
     shouldShowRegionActions,
 } from "./region-context";
 import { resolveMyGamesHandler, resolveMyGamesTab } from "./region-map-claim";
+import { createNativeIconButton } from "../reconciler/icon-button";
+import { renderGameLayoutNode } from "../reconciler/scrui-layout";
+import {
+    classifyRegionTileStatus,
+    formatRegionTileGearTitle,
+    type RegionTileStatus,
+} from "../region-upgrade";
+
+/** Crisp GlassBox-matched gear icon (SVG data URI) sized cleanly inside a 22x22 round scrui button. */
+const GEAR_ICON_DARK_SVG =
+    "data:image/svg+xml;utf8," +
+    encodeURIComponent(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#2f4d6b'>" +
+        "<path d='M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.1 7.1 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.23-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.39 1.05.71 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.58-.23 1.13-.55 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z'/>" +
+        "</svg>",
+    );
+
+const GEAR_ICON_LIGHT_SVG =
+    "data:image/svg+xml;utf8," +
+    encodeURIComponent(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#ffffff'>" +
+        "<path d='M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.1 7.1 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.23-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.39 1.05.71 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.58-.23 1.13-.55 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z'/>" +
+        "</svg>",
+    );
+
+/** Height offset (px) from the top of the region card frame to the thumbnail photo below the Active banner. */
+const FALLBACK_THUMB_TOP_OFFSET_PX = 48;
 
 /**
  * Live region identity from the game's map data, independent of any DOM preview in this view.
@@ -133,15 +160,109 @@ export function findActiveRegionPreview(doc: Document): {
     return null;
 }
 
+/** Resolve optional region tile status metadata published by the host/bridge on a region entry. */
+function resolveRegionTileStatus(reg: any): RegionTileStatus {
+    const meta = reg && reg.simoderStatus ? reg.simoderStatus : null;
+    if (meta && typeof meta === "object") {
+        return classifyRegionTileStatus({
+            hasRegionMod: meta.hasRegionMod === true,
+            modInstalled: meta.modInstalled !== false,
+            modEnabled: meta.modEnabled !== false,
+            isStale: meta.isStale === true,
+        });
+    }
+    return "ok";
+}
+
+/**
+ * Locate the region card's actual thumbnail photo offset relative to `hostEl` so the
+ * `region.tile.actions` slot sits inside the photo area (below the title and orange `Active:`
+ * banner, never colliding with the card's native red delete `X`).
+ */
+function measureThumbnailTopOffset(hostEl: any): number {
+    if (!hostEl || typeof hostEl.getBoundingClientRect !== "function" || typeof hostEl.querySelectorAll !== "function") {
+        return FALLBACK_THUMB_TOP_OFFSET_PX;
+    }
+    try {
+        const hostRect = hostEl.getBoundingClientRect();
+        const imgs = hostEl.querySelectorAll("img.windowImage, img");
+        let bestTop: number | null = null;
+        for (let i = 0; i < imgs.length; i += 1) {
+            const img = imgs[i];
+            if (!img || typeof img.getBoundingClientRect !== "function") {
+                continue;
+            }
+            const r = img.getBoundingClientRect();
+            const relTop = Math.round(r.top - hostRect.top);
+            // The region photo is tall (> 100 px) and starts below the title bar / Active banner.
+            if (r.height >= 100 && r.width >= 100 && relTop >= 20 && relTop <= 90) {
+                if (bestTop === null || relTop < bestTop) {
+                    bestTop = relTop;
+                }
+            }
+        }
+        return bestTop !== null ? bestTop : FALLBACK_THUMB_TOP_OFFSET_PX;
+    } catch (_e) {
+        return FALLBACK_THUMB_TOP_OFFSET_PX;
+    }
+}
+
+/** Guard or clear card-level load clicks when a region's required mod is missing/disabled. */
+function syncRegionTileBlock(cardEl: any, blocked: boolean): void {
+    if (!cardEl) {
+        return;
+    }
+    if (blocked) {
+        cardEl.setAttribute("data-simoder-region-blocked", "true");
+        if (!cardEl.__simoderBlockHandler) {
+            cardEl.__simoderBlockHandler = function (e: any) {
+                const target = e && e.target;
+                let cursor: any = target;
+                while (cursor && cursor !== cardEl) {
+                    const slotAttr = cursor.getAttribute && cursor.getAttribute("data-simoder-slot");
+                    if (slotAttr === "region.tile.actions" || slotAttr === "region.tile.btn") {
+                        return;
+                    }
+                    cursor = cursor.parentNode;
+                }
+                if (e && e.preventDefault) {
+                    e.preventDefault();
+                }
+                if (e && e.stopPropagation) {
+                    e.stopPropagation();
+                }
+                if (e) {
+                    e.cancelBubble = true;
+                }
+            };
+            if (typeof cardEl.addEventListener === "function") {
+                cardEl.addEventListener("click", cardEl.__simoderBlockHandler, true);
+            }
+        }
+    } else {
+        if (typeof cardEl.removeAttribute === "function") {
+            cardEl.removeAttribute("data-simoder-region-blocked");
+        }
+        if (cardEl.__simoderBlockHandler && typeof cardEl.removeEventListener === "function") {
+            cardEl.removeEventListener("click", cardEl.__simoderBlockHandler, true);
+        }
+        cardEl.__simoderBlockHandler = null;
+    }
+}
+
 export function clearRegionTileButtons(doc: Document): void {
     if (!doc.querySelectorAll) {
         return;
     }
-    const stale = doc.querySelectorAll("[data-simoder-slot='region.tile.btn']");
-    for (let i = 0; i < stale.length; i += 1) {
-        if (stale[i].parentNode) {
-            stale[i].parentNode!.removeChild(stale[i]);
+    const staleSlots = doc.querySelectorAll("[data-simoder-slot='region.tile.actions'], [data-simoder-slot='region.tile.btn']");
+    for (let i = 0; i < staleSlots.length; i += 1) {
+        if (staleSlots[i].parentNode) {
+            staleSlots[i].parentNode!.removeChild(staleSlots[i]);
         }
+    }
+    const blocked = doc.querySelectorAll("[data-simoder-region-blocked='true']");
+    for (let i = 0; i < blocked.length; i += 1) {
+        syncRegionTileBlock(blocked[i], false);
     }
 }
 
@@ -165,7 +286,6 @@ export function syncRegionTileButtons(host: any, doc: Document, container: HTMLE
         return;
     }
 
-    const triggerBtn = container.querySelector(".simoder-btn");
     const wrapper = container.querySelector("[data-simoder-patch]");
     if (!wrapper) {
         clearRegionTileButtons(doc);
@@ -173,9 +293,8 @@ export function syncRegionTileButtons(host: any, doc: Document, container: HTMLE
     }
     const patchId = wrapper.getAttribute("data-simoder-patch")!;
     const emit = eventsForGeneration(Number(wrapper.getAttribute("data-simoder-generation")));
-    const labelText = (triggerBtn && triggerBtn.textContent ? String(triggerBtn.textContent).replace(/^\s+|\s+$/g, "") : "") || "Mods";
 
-    const mountedIds: { [id: string]: boolean } = {};
+    const mountedSlotIds: { [id: string]: boolean } = {};
     for (let idx = 0; idx < cacheRegs.length && idx < contTab.mRegionList.length; idx += 1) {
         const tile = contTab.mRegionList[idx];
         const reg = cacheRegs[idx];
@@ -187,46 +306,175 @@ export function syncRegionTileButtons(host: any, doc: Document, container: HTMLE
         if (!hostEl) {
             continue;
         }
-        const btnId = "simoder-region-tile-btn-" + String(reg.id);
-        mountedIds[btnId] = true;
-        let tileBtn = doc.getElementById(btnId) as HTMLButtonElement | null;
-        if (!tileBtn || tileBtn.parentNode !== hostEl) {
-            if (tileBtn && tileBtn.parentNode) {
-                tileBtn.parentNode.removeChild(tileBtn);
+        const tileStatus = resolveRegionTileStatus(reg);
+        syncRegionTileBlock(tile.mRootElement || hostEl, tileStatus === "missing-mod");
+
+        // Shared multi-mod slot container anchored to the top-right corner of the photo area
+        // (below the title + orange Active banner). Other mods can append native icon buttons here
+        // and they will flow side-by-side without overlapping.
+        const slotId = "simoder-region-tile-actions-" + String(reg.id);
+        mountedSlotIds[slotId] = true;
+        let slotEl = doc.getElementById(slotId) as HTMLElement | null;
+        if (!slotEl || slotEl.parentNode !== hostEl) {
+            if (slotEl && slotEl.parentNode) {
+                slotEl.parentNode.removeChild(slotEl);
             }
-            tileBtn = doc.createElement("button") as HTMLButtonElement;
-            tileBtn.type = "button";
-            tileBtn.id = btnId;
-            tileBtn.className = "simoder-region-tile-btn";
-            tileBtn.setAttribute("data-simoder-slot", "region.tile.btn");
-            hostEl.appendChild(tileBtn);
+            slotEl = doc.createElement("div") as HTMLElement;
+            slotEl.id = slotId;
+            slotEl.className = "simoder-region-tile-actions";
+            slotEl.setAttribute("data-simoder-slot", "region.tile.actions");
+            slotEl.setAttribute("data-simoder-region-id", String(reg.id));
+            hostEl.appendChild(slotEl);
         }
-        if (tileBtn.textContent !== labelText) {
-            tileBtn.textContent = labelText;
-        }
+        const thumbTop = measureThumbnailTopOffset(hostEl);
+        slotEl.style.top = String(thumbTop) + "px";
+
+        const btnId = "simoder-region-tile-btn-" + String(reg.id);
         const ctxPayload = JSON.stringify({
             regionId: String(reg.id),
             regionName: String(reg.name || ""),
             sandbox: !!(reg.sandbox === true || reg.sandbox === "true"),
+            status: tileStatus,
         });
-        tileBtn.onclick = (function (payload: string, pId: string) {
-            return function (e: any) {
+        const existingBtn = doc.getElementById(btnId) as HTMLElement | null;
+        const needsRebuild = !existingBtn
+            || existingBtn.parentNode !== slotEl
+            || existingBtn.getAttribute("data-simoder-region-status") !== tileStatus
+            || existingBtn.getAttribute("data-simoder-native-ctrl") !== "v2";
+        if (needsRebuild) {
+            if (existingBtn && existingBtn.parentNode) {
+                existingBtn.parentNode.removeChild(existingBtn);
+            }
+            const statusClass = "simoder-region-tile-btn simoder-region-tile-btn--" + tileStatus;
+            const iconUri = tileStatus === "missing-mod" ? GEAR_ICON_LIGHT_SVG : GEAR_ICON_DARK_SVG;
+            const stopEvent = function (e: any) {
+                if (e && e.stopPropagation) {
+                    e.stopPropagation();
+                }
+                if (e && typeof e.stopImmediatePropagation === "function") {
+                    e.stopImmediatePropagation();
+                }
+                if (e) {
+                    e.cancelBubble = true;
+                }
+            };
+            slotEl.onmousedown = stopEvent;
+            slotEl.onmouseup = stopEvent;
+            slotEl.onclick = stopEvent;
+            slotEl.ondblclick = stopEvent;
+            const tooltipText = formatRegionTileGearTitle(tileStatus);
+            const activateGear = (function (payload: string, pId: string) {
+                return function () {
+                    emit(host, pId, "open_region_mods", "mods_region_trigger_btn", payload);
+                };
+            })(ctxPayload, patchId);
+            // Prefer a real deserialized `scrui` round button so SimCity's own retail
+            // `SetTooltipText` tooltip renders natively (matching the Close button pill 1:1).
+            let tileBtn: HTMLElement | null = null;
+            const hasCloseLayout = !!(
+                host &&
+                host.gameLayouts &&
+                (host.gameLayouts["0xC3969E96"] ||
+                    host.gameLayouts["C3969E96"] ||
+                    host.gameLayouts["c3969e96"] ||
+                    host.gameLayouts["0xC3969E96#245250668"])
+            );
+            const scruiBtn = hasCloseLayout
+                ? renderGameLayoutNode(host, doc, "", {
+                    value: "0xC3969E96#245250668",
+                    tone: "native",
+                    width: 22,
+                    height: 22,
+                    tooltip: tooltipText,
+                    action: "activate",
+                }, activateGear)
+                : null;
+            if (scruiBtn && !scruiBtn.getAttribute("data-simoder-native-unavailable")) {
+                tileBtn = scruiBtn;
+                tileBtn.setAttribute("data-simoder-native-ctrl", "v2");
+                tileBtn.className = "simoder-icon-btn simoder-icon-btn-round simoder-icon-btn-md simoder-close-btn-inline " + statusClass;
+                tileBtn.style.position = "relative";
+                // Hide the internal Close (`X`) sprite images completely so `scrui`'s internal
+                // state machine can never flash `X` on hover/press/leave, while preserving the
+                // authentic retail `SetTooltipText` tooltip and native click/hover sounds.
+                const innerImgs = tileBtn.querySelectorAll ? tileBtn.querySelectorAll("img") : [];
+                for (let ii = 0; ii < innerImgs.length; ii += 1) {
+                    const img = innerImgs[ii] as HTMLElement;
+                    img.style.visibility = "hidden";
+                    img.style.display = "none";
+                }
+                const gearOverlay = doc.createElement("img") as HTMLImageElement;
+                gearOverlay.src = iconUri;
+                gearOverlay.className = "simoder-region-gear-icon";
+                gearOverlay.setAttribute("alt", "");
+                gearOverlay.setAttribute("draggable", "false");
+                gearOverlay.style.position = "absolute";
+                gearOverlay.style.left = "3px";
+                gearOverlay.style.top = "3px";
+                gearOverlay.style.width = "14px";
+                gearOverlay.style.height = "14px";
+                gearOverlay.style.pointerEvents = "none";
+                tileBtn.appendChild(gearOverlay);
+            } else {
+                tileBtn = createNativeIconButton(host, doc, {
+                    variant: "custom",
+                    shape: "round",
+                    size: "md",
+                    placement: "inline",
+                    icon: iconUri,
+                    tooltip: tooltipText,
+                    className: statusClass,
+                    onActivate: activateGear,
+                });
+                if (typeof tileBtn.removeAttribute === "function") {
+                    tileBtn.removeAttribute("title");
+                }
+                attachNativeTooltip(tileBtn, tooltipText);
+            }
+            tileBtn.id = btnId;
+            tileBtn.setAttribute("data-simoder-slot", "region.tile.btn");
+            tileBtn.setAttribute("data-simoder-owner", "simoder.base");
+            tileBtn.setAttribute("data-simoder-priority", "100");
+            tileBtn.setAttribute("data-simoder-region-status", tileStatus);
+            const wrapStop = function (prev: any) {
+                return function (e: any) {
+                    stopEvent(e);
+                    if (typeof prev === "function") {
+                        prev.call(tileBtn, e);
+                    }
+                };
+            };
+            tileBtn.onmousedown = wrapStop(tileBtn.onmousedown);
+            tileBtn.onmouseup = wrapStop(tileBtn.onmouseup);
+            tileBtn.onclick = wrapStop(tileBtn.onclick);
+            tileBtn.ondblclick = wrapStop(tileBtn.ondblclick);
+            const stopBubble = function (e: any) {
                 if (e && e.stopPropagation) {
                     e.stopPropagation();
                 }
                 if (e) {
                     e.cancelBubble = true;
                 }
-                emit(host, pId, "open_region_mods", "mods_region_trigger_btn", payload);
             };
-        })(ctxPayload, patchId);
+            const wrapStopBubble = function (prev: any) {
+                return function (e: any) {
+                    stopBubble(e);
+                    if (typeof prev === "function") {
+                        prev.call(tileBtn, e);
+                    }
+                };
+            };
+            tileBtn.onmouseover = wrapStopBubble(tileBtn.onmouseover);
+            tileBtn.onmouseout = wrapStopBubble(tileBtn.onmouseout);
+            slotEl.appendChild(tileBtn);
+        }
     }
 
     if (doc.querySelectorAll) {
-        const allTileBtns = doc.querySelectorAll("[data-simoder-slot='region.tile.btn']");
-        for (let idx = 0; idx < allTileBtns.length; idx += 1) {
-            const el = allTileBtns[idx] as HTMLElement;
-            if (!mountedIds[el.id] && el.parentNode) {
+        const allSlots = doc.querySelectorAll("[data-simoder-slot='region.tile.actions']");
+        for (let idx = 0; idx < allSlots.length; idx += 1) {
+            const el = allSlots[idx] as HTMLElement;
+            if (!mountedSlotIds[el.id] && el.parentNode) {
                 el.parentNode.removeChild(el);
             }
         }

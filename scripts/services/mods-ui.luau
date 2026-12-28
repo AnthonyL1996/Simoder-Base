@@ -63,7 +63,7 @@ local function manualUrlFor(modId, update)
     return "https://github.com/SimCity13-Modders/Simoder"
 end
 
-exports.create = function(host, uiManager, autoUpdater, devTools, windowManager, i18n, consent)
+exports.create = function(host, uiManager, autoUpdater, devTools, windowManager, i18n, consent, drawer)
     local hostMods = (type(host) == "table" and type(host.mods) == "table") and host.mods or nil
     local hostKeybinds = (type(host) == "table" and type(host.keybinds) == "table") and host.keybinds or nil
     local hostSystem = (type(host) == "table" and type(host.system) == "table") and host.system or nil
@@ -100,6 +100,12 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
     local activeTab = "native"
     local activeRegion = nil
     local regionOverrides = {}
+    local regionUpgradePlan = nil
+    local regionUpgradeError = nil
+    local regionUpgradeConfirmOpen = false
+    local regionUpgradeApplyDeposits = false
+    local regionUpgradeResetConfirm = false
+    local regionUpgradeResetExpanded = false
     local searchQuery = ""
     local keybindSearchQuery = ""
     local feedbackMsg = nil
@@ -190,6 +196,48 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
         end
     end
 
+    local function fetchRegionUpgradePlan()
+        if not activeRegion or not hostMods or type(hostMods.regionUpgrade) ~= "function" then
+            regionUpgradePlan = nil
+            regionUpgradeError = nil
+            return
+        end
+        local ok, res = pcall(hostMods.regionUpgrade, {
+            action = "dry-run",
+            phase = "region_view",
+            saveRegionId = tonumber(activeRegion.id),
+        })
+        if ok and type(res) == "table" and res.ok ~= false then
+            regionUpgradePlan = res
+            regionUpgradeError = nil
+            local isStale = res.isStale == true or res.is_stale == true
+            local blocking = res.blockingChanges or res.blocking_changes
+            if type(blocking) == "table" and #blocking > 0 then
+                activeRegion.status = "outdated"
+            elseif isStale then
+                activeRegion.status = "outdated"
+            else
+                activeRegion.status = "ok"
+            end
+            local defaultDeposits = false
+            if type(res.cities) == "table" and #res.cities > 0 then
+                defaultDeposits = true
+                for _, c in ipairs(res.cities) do
+                    local fresh = c.isFresh == true or c.is_fresh == true
+                    local depDiff = c.depositMapsDiffer or c.deposit_maps_differ
+                    if type(c) == "table" and not fresh and type(depDiff) == "table" and #depDiff > 0 then
+                        defaultDeposits = false
+                        break
+                    end
+                end
+            end
+            regionUpgradeApplyDeposits = defaultDeposits
+        else
+            regionUpgradePlan = nil
+            regionUpgradeError = tostring((ok and type(res) == "table" and res.error) or res or "dry-run failed")
+        end
+    end
+
     local function computeRenderKey(locale)
         local parts = {
             tostring(locale),
@@ -197,6 +245,12 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
             tostring(manualModalMod and manualModalMod.modId or ""),
             tostring(activeTab),
             tostring(activeRegion and activeRegion.id or ""),
+            tostring(activeRegion and activeRegion.status or ""),
+            tostring(regionUpgradeConfirmOpen),
+            tostring(regionUpgradeApplyDeposits),
+            tostring(regionUpgradeResetExpanded),
+            tostring(regionUpgradeResetConfirm),
+            tostring(regionUpgradePlan ~= nil),
             tostring(searchQuery),
             tostring(keybindSearchQuery),
             tostring(feedbackMsg or ""),
@@ -344,6 +398,13 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
             Input = function(opts) return nativeButton(baseKit.Input, baseKit.GameUi.Common.TextInput, opts) end,
         }, { __index = baseKit })
         actionMap = {}
+        local upgradeActionSeq = 0
+        local function registerAction(spec)
+            upgradeActionSeq = upgradeActionSeq + 1
+            local key = "region_upgrade_action_" .. tostring(upgradeActionSeq)
+            actionMap[key] = spec
+            return key
+        end
         local bodyChildren = {}
 
         local nativeCards = {}
@@ -501,24 +562,27 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
                         enabled = not regEnabled,
                     }
                     local ctor = regEnabled and UiKit.Button or UiKit.PrimaryButton
+                    local regCardChildren = {
+                        UiKit.Row({
+                            UiKit.Text(displayName .. " v" .. tostring(m.version or "0.0.0")),
+                            UiKit.Badge(
+                                regEnabled and t.regionOnBadge or t.regionOffBadge,
+                                regEnabled and UiKit.Tones.Primary or UiKit.Tones.Muted
+                            ),
+                            regionFailure and UiKit.Badge(t.statusFailed, UiKit.Tones.Danger) or nil,
+                        }),
+                    }
+                    if regionFailure ~= nil then
+                        table.insert(regCardChildren, UiKit.Text(regionFailure))
+                    end
+                    table.insert(regCardChildren, ctor({
+                        id = toggleId,
+                        label = regEnabled and t.disableLabel or t.enableLabel,
+                        action = "toggle_region_mod",
+                    }))
                     table.insert(regularCards, UiKit.Panel({
                         id = "auth_card_" .. id,
-                        children = {
-                            UiKit.Row({
-                                UiKit.Text(displayName .. " v" .. tostring(m.version or "0.0.0")),
-                                UiKit.Badge(
-                                    regEnabled and t.regionOnBadge or t.regionOffBadge,
-                                    regEnabled and UiKit.Tones.Primary or UiKit.Tones.Muted
-                                ),
-                                regionFailure and UiKit.Badge(t.statusFailed, UiKit.Tones.Danger) or nil,
-                            }),
-                            regionFailure and UiKit.Text(regionFailure) or nil,
-                            ctor({
-                                id = toggleId,
-                                label = regEnabled and t.disableLabel or t.enableLabel,
-                                action = "toggle_region_mod",
-                            }),
-                        },
+                        children = regCardChildren,
                     }))
                 else
                     local cardChildren = {
@@ -731,7 +795,103 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
         end
 
         if activeRegion ~= nil then
+            if activeRegion.status == "missing-mod" then
+                table.insert(bodyChildren, UiKit.Notice("Required region mod is missing or disabled. Loading this save is blocked until the mod is restored."))
+            end
             table.insert(bodyChildren, UiKit.Notice(t.regionNotice))
+
+            -- Reload / Upgrade Region section (strictly scoped to activeRegion.id)
+            local upgradeActions = {}
+            local previewKey = registerAction({ kind = "upgrade_preview" })
+            local statusLabel = activeRegion.status == "outdated" and "Outdated"
+                or (activeRegion.status == "missing-mod" and "Missing Mod" or "Up to date")
+            local showUpgradeBox = true
+            if showUpgradeBox then
+                local headerRowChildren = {
+                    UiKit.Title("Region Maintenance — " .. statusLabel),
+                }
+                if not regionUpgradeConfirmOpen then
+                    table.insert(headerRowChildren, UiKit.Button({
+                        id = previewKey,
+                        label = "Reload / Upgrade Region...",
+                        action = previewKey,
+                    }))
+                else
+                    local cancelKey = registerAction({ kind = "upgrade_cancel" })
+                    table.insert(headerRowChildren, UiKit.Button({
+                        id = cancelKey,
+                        label = "Cancel",
+                        action = cancelKey,
+                    }))
+                end
+                table.insert(upgradeActions, UiKit.Row(headerRowChildren))
+
+                if regionUpgradeConfirmOpen then
+                    local safeList = regionUpgradePlan and (regionUpgradePlan.safeChanges or regionUpgradePlan.safe_changes) or nil
+                    local blockList = regionUpgradePlan and (regionUpgradePlan.blockingChanges or regionUpgradePlan.blocking_changes) or nil
+                    local safeCount = type(safeList) == "table" and #safeList or 0
+                    local blockCount = type(blockList) == "table" and #blockList or 0
+                    if regionUpgradeError ~= nil then
+                        table.insert(upgradeActions, UiKit.Notice("Dry-run error: " .. tostring(regionUpgradeError)))
+                    elseif regionUpgradePlan ~= nil then
+                        table.insert(upgradeActions, UiKit.Text("Safe changes: " .. tostring(safeCount) .. " | Blocking changes: " .. tostring(blockCount)))
+                        if type(safeList) == "table" then
+                            for _, ch in ipairs(safeList) do
+                                table.insert(upgradeActions, UiKit.MutedText("• [SAFE] " .. tostring(ch.summary or ch.kind or "change")))
+                            end
+                        end
+                        if type(blockList) == "table" then
+                            for _, ch in ipairs(blockList) do
+                                table.insert(upgradeActions, UiKit.Notice("• [BLOCKING] " .. tostring(ch.summary or ch.kind or "incompatible change")))
+                            end
+                        end
+                    else
+                        table.insert(upgradeActions, UiKit.MutedText("Dry-run plan unavailable — host RPC will validate before creating a backup and applying changes."))
+                    end
+                    table.insert(upgradeActions, UiKit.MutedText("A timestamped backup will be saved under .simoder-backups/<timestamp>/ before any write."))
+                    local depositsKey = registerAction({ kind = "upgrade_toggle_deposits" })
+                    table.insert(upgradeActions, UiKit.Button({
+                        id = depositsKey,
+                        label = (regionUpgradeApplyDeposits and "[x] " or "[ ] ") .. "Apply deposit masks (coal / ore / oil / water)",
+                        action = depositsKey,
+                    }))
+                    if regionUpgradeError == nil and blockCount == 0 then
+                        local applyKey = registerAction({ kind = "upgrade_apply" })
+                        table.insert(upgradeActions, UiKit.Button({
+                            id = applyKey,
+                            label = "Apply Safe Upgrade",
+                            action = applyKey,
+                        }))
+                    end
+                    local dangerKey = registerAction({ kind = "upgrade_toggle_danger" })
+                    table.insert(upgradeActions, UiKit.Button({
+                        id = dangerKey,
+                        label = (regionUpgradeResetExpanded and "Hide " or "Show ") .. "Danger Zone: Full Reset Region...",
+                        action = dangerKey,
+                    }))
+                    if regionUpgradeResetExpanded then
+                        local confirmChkKey = registerAction({ kind = "upgrade_toggle_reset_confirm" })
+                        table.insert(upgradeActions, UiKit.Notice("Full Reset overwrites all city saves in this region with the mod baseline (a backup is created first)."))
+                        table.insert(upgradeActions, UiKit.Button({
+                            id = confirmChkKey,
+                            label = (regionUpgradeResetConfirm and "[x] " or "[ ] ") .. "I understand this resets city progress in #" .. tostring(activeRegion.id),
+                            action = confirmChkKey,
+                        }))
+                        if regionUpgradeResetConfirm then
+                            local resetApplyKey = registerAction({ kind = "upgrade_full_reset" })
+                            table.insert(upgradeActions, UiKit.Button({
+                                id = resetApplyKey,
+                                label = "Confirm Full Reset",
+                                action = resetApplyKey,
+                            }))
+                        end
+                    end
+                end
+                for _, node in ipairs(upgradeActions) do
+                    table.insert(bodyChildren, node)
+                end
+            end
+
             table.insert(bodyChildren, modsSearch)
             table.insert(bodyChildren, modsScroll)
         else
@@ -1018,6 +1178,67 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
             else
                 feedbackMsg = "Revoked native DLL: " .. spec.modId
             end
+        elseif spec.kind == "upgrade_preview" then
+            regionUpgradeConfirmOpen = true
+            regionUpgradeResetExpanded = false
+            regionUpgradeResetConfirm = false
+            fetchRegionUpgradePlan()
+        elseif spec.kind == "upgrade_cancel" then
+            regionUpgradeConfirmOpen = false
+            regionUpgradeResetExpanded = false
+            regionUpgradeResetConfirm = false
+        elseif spec.kind == "upgrade_toggle_deposits" then
+            regionUpgradeApplyDeposits = not regionUpgradeApplyDeposits
+        elseif spec.kind == "upgrade_toggle_danger" then
+            regionUpgradeResetExpanded = not regionUpgradeResetExpanded
+            regionUpgradeResetConfirm = false
+        elseif spec.kind == "upgrade_toggle_reset_confirm" then
+            regionUpgradeResetConfirm = not regionUpgradeResetConfirm
+        elseif spec.kind == "upgrade_apply" and activeRegion ~= nil then
+            if hostMods and type(hostMods.regionUpgrade) == "function" then
+                local ok, res = pcall(hostMods.regionUpgrade, {
+                    action = "apply",
+                    phase = "region_view",
+                    saveRegionId = tonumber(activeRegion.id),
+                    applyDepositMasks = regionUpgradeApplyDeposits,
+                })
+                if ok and type(res) == "table" and res.ok ~= false then
+                    local bdir = tostring(res.backupDir or res.backup_dir or "backup")
+                    feedbackMsg = "Region upgraded. Backup: .simoder-backups/" .. bdir .. ". Re-enter the region if open."
+                    activeRegion.status = "ok"
+                    regionUpgradeConfirmOpen = false
+                    regionUpgradePlan = nil
+                else
+                    feedbackMsg = tostring((ok and type(res) == "table" and res.error) or res or "Region upgrade failed")
+                end
+            else
+                feedbackMsg = "Host region-upgrade RPC is not wired in this session."
+            end
+        elseif spec.kind == "upgrade_full_reset" and activeRegion ~= nil then
+            if not regionUpgradeResetConfirm then
+                feedbackMsg = "Please confirm Full Reset before proceeding."
+            elseif hostMods and type(hostMods.regionUpgrade) == "function" then
+                local ok, res = pcall(hostMods.regionUpgrade, {
+                    action = "full-reset",
+                    phase = "region_view",
+                    saveRegionId = tonumber(activeRegion.id),
+                    confirmFullReset = true,
+                    reason = "explicit user full reset from Regions modal",
+                })
+                if ok and type(res) == "table" and res.ok ~= false then
+                    local bdir = tostring(res.backupDir or res.backup_dir or "backup")
+                    feedbackMsg = "Region reset complete. Backup: .simoder-backups/" .. bdir .. "."
+                    activeRegion.status = "ok"
+                    regionUpgradeConfirmOpen = false
+                    regionUpgradeResetExpanded = false
+                    regionUpgradeResetConfirm = false
+                    regionUpgradePlan = nil
+                else
+                    feedbackMsg = tostring((ok and type(res) == "table" and res.error) or res or "Full reset failed")
+                end
+            else
+                feedbackMsg = "Host region-upgrade RPC is not wired in this session."
+            end
         elseif spec.kind == "toggle_region_mod" and type(hostMods.setRegionModEnabled) == "function" then
             local ok, res = pcall(hostMods.setRegionModEnabled, spec.regionId, spec.modId, spec.enabled)
             if ok and type(res) == "table" and res.ok == false then
@@ -1046,6 +1267,10 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
         if type(ev) ~= "table" then return end
         if ev.action == "open_mods" then
             activeRegion = nil
+            regionUpgradePlan = nil
+            regionUpgradeConfirmOpen = false
+            regionUpgradeResetExpanded = false
+            regionUpgradeResetConfirm = false
             regionOverrides = {}
             modalOpen = true
             manualModalMod = nil
@@ -1059,13 +1284,19 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
             if not regName or #regName == 0 then
                 regName = "Region " .. regId
             end
-            activeRegion = { id = regId, name = regName }
+            local regStatus = string.match(raw, '"status"%s*:%s*"([^"]+)"') or "ok"
+            activeRegion = { id = regId, name = regName, status = regStatus }
+            regionUpgradePlan = nil
+            regionUpgradeConfirmOpen = false
+            regionUpgradeResetExpanded = false
+            regionUpgradeResetConfirm = false
             activeTab = "mods"
             modalOpen = true
             manualModalMod = nil
             feedbackMsg = nil
             fetchSnapshot()
             fetchRegionOverrides()
+            fetchRegionUpgradePlan()
             syncPatches(true)
         end
     end
@@ -1148,6 +1379,7 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
                 id = "mods_region_trigger_btn",
                 label = t.regionTriggerLabel,
                 action = "open_region_mods",
+                layoutRefs = { UiKit.GameUi.Launcher.CloseButton },
             }),
         }, handleTriggerEvent)
 
@@ -1192,6 +1424,9 @@ exports.create = function(host, uiManager, autoUpdater, devTools, windowManager,
         end
         if consent and type(consent.tick) == "function" then
             pcall(consent.tick)
+        end
+        if drawer and type(drawer.pollViews) == "function" then
+            pcall(drawer.pollViews)
         end
         fetchSnapshot()
         if uiManager then

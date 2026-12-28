@@ -14,6 +14,7 @@ export function preserveSplitDrawerScroll(doc: Document): () => void {
         { attr: "data-simoder-split-drawer", sel: "[data-simoder-split-drawer]" },
         { attr: "data-simoder-split-content", sel: "[data-simoder-split-content]" },
         { attr: "data-simoder-treetable-body", sel: "[data-simoder-treetable-body]" },
+        { attr: "data-simoder-scroll-panel", sel: "[data-simoder-scroll-panel]" },
     ];
     const saved: Array<{ attr: string; sel: string; offsets: Record<string, number> }> = [];
     for (let s = 0; s < selectors.length; s += 1) {

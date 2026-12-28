@@ -10,6 +10,7 @@ import { getLoadingStatusOwner, observeCityReadiness, observeCurrentViews } from
 import { attachModalSentinel, getUiManager, installCameraInputGuard } from "./scrui-adapter";
 import { applyModifyProps, resolvePatchTarget } from "./anchors/control-target";
 import { positionLauncherSlot } from "./anchors/launcher";
+import { cleanupNativeDrawerSlots, syncNativeDrawerSlots } from "./anchors/drawer";
 import { positionAfterText } from "./anchors/native-anchor";
 import { clearRegionTileButtons, findLiveRegionContext, positionRegionSlot, resolveActiveCityUid } from "./anchors/region-view";
 import { forgetRememberedRegionContext, hideRegionActions, rememberRegionContext, resolveReportedRegionContext, shouldClearRegionContext } from "./anchors/region-context";
@@ -127,6 +128,8 @@ function slotClassFor(viewName: string, slotName: string): string {
     if (slotName === "hud.top") { return "simoder-slot-hud-top"; }
     if (slotName === "hud.dock") { return "simoder-slot-hud-dock"; }
     if (slotName === "hud.windows") { return "simoder-slot-hud-windows"; }
+    if (slotName === "city.drawer") { return "simoder-slot-city-drawer"; }
+    if (slotName === "region.drawer") { return "simoder-slot-region-drawer"; }
     if (viewName === "launcher.menu") { return "simoder-slot-launcher"; }
     if (viewName === "main.menu") { return "simoder-slot-hub"; }
     return "simoder-slot-ingame";
@@ -138,6 +141,9 @@ function positionSlotContainer(host: any, doc: Document, container: HTMLElement,
     }
     if (slotName === "region.actions") {
         positionRegionSlot(host, doc, container, viewName);
+        return;
+    }
+    if (slotName === "city.drawer" || slotName === "region.drawer") {
         return;
     }
     if (slotName !== "menu.actions") {
@@ -474,7 +480,7 @@ export default function applyPatch(rawPacket: string): string {
         }
         let missingDomPatch = false;
         for (let i = 0; i < active.length; i += 1) {
-            if (!isNativeChromePatch(active[i]) && active[i].op !== "modify_props") {
+            if (!isNativeChromePatch(active[i]) && active[i].op !== "modify_props" && active[i].slot !== "city.drawer" && active[i].slot !== "region.drawer") {
                 if (!doc.getElementById("simoder-patch-" + active[i].patchId)) {
                     missingDomPatch = true;
                 }
@@ -540,9 +546,12 @@ export default function applyPatch(rawPacket: string): string {
             if (uiMgr && uiMgr.mControlUnderMouse && uiMgr.mControlUnderMouse.__simoderModalSentinel && typeof uiMgr.SetControlUnderMouse === "function") {
                 uiMgr.SetControlUnderMouse(null);
             }
+            if (host.reloadGen !== reqReloadGen) {
+                cleanupNativeDrawerSlots(host);
+            }
             for (let i = 0; i < active.length; i += 1) {
                 const p = active[i];
-                if (isNativeChromePatch(p)) {
+                if (isNativeChromePatch(p) || p.slot === "city.drawer" || p.slot === "region.drawer") {
                     continue;
                 }
                 if (p.op === "modify_props") {
@@ -581,6 +590,7 @@ export default function applyPatch(rawPacket: string): string {
                 positionSlotContainer(host, doc, container, obs.phase, slotName);
             }
             syncScruiPatches(host, doc, nativeItems, renderNativeChild, true, obs.phase, obs.activeViews);
+            syncNativeDrawerSlots(host, doc, active, renderNativeChild);
             renderLoadingStatus(host, doc, obs, loadingOwner, function () {
                 return ensureSlotContainer(host, doc, "loading", "loading.status");
             });
@@ -625,6 +635,7 @@ export default function applyPatch(rawPacket: string): string {
             if (regionSlot) {
                 positionSlotContainer(host, doc, regionSlot, obs.phase, "region.actions");
             }
+            syncNativeDrawerSlots(host, doc, active, renderNativeChild);
             if (host.activeModalClose && (window.innerHeight || 0) !== host.lastModalFitH) {
                 fitModalScrollPanels(host, doc);
             }

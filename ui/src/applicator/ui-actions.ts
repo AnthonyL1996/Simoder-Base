@@ -9,6 +9,32 @@
 
 /** Generic mod-requested UI action id that skips the startup intro movie. */
 export const UI_ACTION_INTRO_SKIP = "intro.skip";
+/** Generic mod-requested UI action id that hides the native game HUD (keeping Simoder modals/keybinds active). */
+export const UI_ACTION_HUD_HIDDEN = "simoder.hud.hidden";
+const HUD_HIDDEN_STYLE_ID = "simoder-hud-hidden-style";
+const HUD_HIDDEN_CSS =
+    "body > *:not(#simoder-ui-root):not(#simoder-modal-root) { visibility: hidden !important; pointer-events: none !important; }";
+
+/** Sync the optional HUD-hidden stylesheet from `packet.uiActions["simoder.hud.hidden"]`. */
+function applyHudHidden(packet: any): void {
+    const doc = (typeof document !== "undefined" ? document : null) as Document | null;
+    if (!doc) {
+        return;
+    }
+    const actions = packet && packet.uiActions && typeof packet.uiActions === "object" ? packet.uiActions : null;
+    const shouldHide = Boolean(actions && actions[UI_ACTION_HUD_HIDDEN] === true);
+    const existing = doc.getElementById(HUD_HIDDEN_STYLE_ID);
+    if (shouldHide) {
+        if (!existing && doc.head) {
+            const style = doc.createElement("style");
+            style.id = HUD_HIDDEN_STYLE_ID;
+            style.textContent = HUD_HIDDEN_CSS;
+            doc.head.appendChild(style);
+        }
+    } else if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+    }
+}
 
 /** Whether the packet requests skipping the startup intro movie. */
 export function requestsIntroSkip(packet: any): boolean {
@@ -23,10 +49,11 @@ export function requestsIntroSkip(packet: any): boolean {
 }
 
 /**
- * Apply the requested intro-skip behavior in the game page. Returns `true` when the request was
- * present and the game globals were reachable; all game behavior stays in this Base module.
+ * Apply the requested UI actions in the game page (`simoder.hud.hidden` and `intro.skip`).
+ * Returns `true` when intro-skip was present and game globals were reachable.
  */
 export function applyUiActions(host: any, packet: any): boolean {
+    applyHudHidden(packet);
     if (!requestsIntroSkip(packet)) {
         return false;
     }

@@ -15,6 +15,10 @@ local WindowManager = require("./services/window-manager")
 local KeybindDispatcher = require("./services/keybind-dispatcher")
 local ModsUi = require("./services/mods-ui")
 local Consent = require("./services/consent")
+local Regions = require("./services/regions")
+local ModSettings = require("./services/mod-settings")
+local TerrainBrush = require("./lib/terrain-brush")
+local Drawer = require("./services/drawer")
 local controller = nil
 local exports = {}
 
@@ -68,6 +72,14 @@ exports.onEnable = function()
             start = function()
                 return KeybindDispatcher.create()
             end, stop = stop },
+        { id = "regions", dependencies = {}, critical = false,
+            start = function()
+                return Regions.create(host)
+            end, stop = stop },
+        { id = "mod-settings", dependencies = {}, critical = false,
+            start = function()
+                return ModSettings.create(host)
+            end, stop = stop },
         { id = "consent", dependencies = { "ui-manager", "i18n", "lifecycle" }, critical = false,
             start = function(dependencies)
                 return Consent.create(
@@ -78,7 +90,11 @@ exports.onEnable = function()
                     { budgets = budgets }
                 )
             end, stop = stop },
-        { id = "mods-ui", dependencies = { "ui-manager", "auto-updater", "i18n", "dev-tools", "window-manager", "consent" }, critical = false,
+        { id = "drawer", dependencies = { "ui-manager" }, critical = false,
+            start = function(dependencies)
+                return Drawer.create(host, dependencies["ui-manager"])
+            end, stop = stop },
+        { id = "mods-ui", dependencies = { "ui-manager", "auto-updater", "i18n", "dev-tools", "window-manager", "consent", "drawer" }, critical = false,
             start = function(dependencies)
                 return ModsUi.create(
                     host,
@@ -87,13 +103,18 @@ exports.onEnable = function()
                     dependencies["dev-tools"],
                     dependencies["window-manager"],
                     dependencies["i18n"],
-                    dependencies["consent"]
+                    dependencies["consent"],
+                    dependencies["drawer"]
                 )
             end, stop = stop },
-        { id = "gallery-catalog", dependencies = { "mod-interfaces" }, critical = false,
+        { id = "gallery-catalog", dependencies = { "mod-interfaces", "drawer" }, critical = false,
             start = function(dependencies)
                 local modInterfaces = dependencies["mod-interfaces"]
                 local baseIfaces = modInterfaces.forMod("simoder.base", "Simoder Base", 1)
+                local baseExport = table.clone(TerrainBrush)
+                baseExport.terrainBrush = TerrainBrush
+                baseExport.drawer = dependencies["drawer"]
+                baseIfaces.export(baseExport, { name = "simoder.base.terrainBrush", version = 1 })
                 local hasCatalog = false
                 if type(host) == "table" and type(host.mods) == "table" and type(host.mods.list) == "function" then
                     local ok, snap = pcall(host.mods.list)
@@ -123,7 +144,10 @@ exports.onEnable = function()
         ["dev-tools"] = controller.get("dev-tools"),
         ["window-manager"] = controller.get("window-manager"),
         ["keybind-dispatcher"] = controller.get("keybind-dispatcher"),
+        regions = controller.get("regions"),
+        ["mod-settings"] = controller.get("mod-settings"),
         ["mods-ui"] = controller.get("mods-ui"),
+        drawer = controller.get("drawer"),
         consent = controller.get("consent"),
     })
 end

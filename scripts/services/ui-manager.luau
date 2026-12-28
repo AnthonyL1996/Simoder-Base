@@ -163,7 +163,14 @@ local function sanitizeNode(node, depth, counter, limits, budgets)
         if type(value) ~= "string" then
             error("UI_INVALID_TEXT_" .. string.upper(fieldName), 0)
         end
-        if #value > limits.textLength then
+        local maxLen = limits.textLength
+        if (fieldName == "icon" or fieldName == "source" or fieldName == "value")
+            and string.sub(value, 1, 22) == "data:image/png;base64,"
+            and string.match(value, "^data:image/png;base64,[A-Za-z0-9+/=]+$") ~= nil
+        then
+            maxLen = math.max(maxLen, 24576)
+        end
+        if #value > maxLen then
             reject(budgets, "ui.textLength", "UI_INVALID_TEXT_" .. string.upper(fieldName))
         end
         return value

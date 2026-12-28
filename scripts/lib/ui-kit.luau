@@ -258,6 +258,7 @@ local function buttonNode(opts)
         height = opts.appearance and opts.appearance.height,
         anchor = opts.anchor,
         tooltip = opts.tooltip,
+        layoutRefs = opts.layoutRefs,
         className = opts.className,
         checked = opts.checked == true,
         disabled = opts.disabled == true,
@@ -885,6 +886,27 @@ local UiKit = {
         })
     end,
     Modal = modalNode,
+    Tooltip = function(opts)
+        local safeOpts = opts or {}
+        assert(type(safeOpts) == "table", "UI_KIT_TOOLTIP_TABLE_REQUIRED")
+        local text = safeOpts.text or safeOpts.label or ""
+        local children = {}
+        if type(safeOpts.children) == "table" then
+            for _, ch in ipairs(safeOpts.children) do
+                if type(ch) == "table" and ch.tooltip == nil then
+                    ch.tooltip = text
+                end
+                table.insert(children, ch)
+            end
+        end
+        return withCommon(safeOpts, {
+            kind = "row",
+            id = safeOpts.id,
+            tooltip = text,
+            className = cx("simoder-tooltip-host", safeOpts.className),
+            children = children,
+        })
+    end,
 }
 
 local okCustom, CustomKit = pcall(require, "./custom/init")

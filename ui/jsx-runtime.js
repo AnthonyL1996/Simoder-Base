@@ -1192,6 +1192,26 @@ export function MutedText(props) {
     return Text({ ...(props || {}), tone: Tones.Muted });
 }
 
+export function Tooltip(props) {
+    const p = props || {};
+    const text = p.text !== undefined ? String(p.text) : (p.label !== undefined ? String(p.label) : "");
+    const rawChildren = Array.isArray(p.children) ? p.children : (p.children !== undefined ? [p.children] : []);
+    const children = [];
+    for (let i = 0; i < rawChildren.length; i += 1) {
+        const ch = rawChildren[i];
+        if (ch && typeof ch === "object") {
+            children.push(ch.tooltip === undefined ? Object.assign({}, ch, { tooltip: text }) : ch);
+        }
+    }
+    return withCommon(p, {
+        kind: "row",
+        id: p.id,
+        tooltip: text,
+        className: cx("simoder-tooltip-host", p.className),
+        children,
+    });
+}
+
 export function Badge(props) {
     const p = props || {};
     const lbl =

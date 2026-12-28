@@ -34,6 +34,105 @@ export function getUiManager(): any {
 }
 
 /**
+ * Resolve SimCity's live retail `scrui` tooltip manager from memory, when exposed.
+ */
+export function getTooltipManager(): any {
+    const w = window as any;
+    const mgr = getUiManager();
+    return (
+        (mgr && (mgr.mTooltipManager || mgr.mToolTipManager || mgr.mTooltip)) ||
+        w.gTooltipManager ||
+        w.gToolTipManager ||
+        (w.scrui && (w.scrui.gTooltipManager || w.scrui.cTooltipManager)) ||
+        null
+    );
+}
+
+/**
+ * Apply tooltip text directly to a live `scrui` control through its native `SetTooltipText` API.
+ */
+export function setNativeControlTooltip(ctrl: any, text: string | null | undefined): boolean {
+    if (!ctrl || typeof ctrl.SetTooltipText !== "function") {
+        return false;
+    }
+    try {
+        ctrl.SetTooltipText(text ? String(text) : "");
+        return true;
+    } catch (_e) {
+        return false;
+    }
+}
+
+/**
+ * Bind SimCity's retail tooltip system to a DOM element (without custom CSS popups):
+ * uses `ctrl.SetTooltipText` when `el.mControl` is a `scrui` control, or routes hover
+ * enter/leave through the live retail tooltip manager when present.
+ */
+export function attachNativeTooltip(el: HTMLElement, text: string | null | undefined): void {
+    if (!el) {
+        return;
+    }
+    const label = text ? String(text) : "";
+    const anyEl = el as any;
+    anyEl.__simoderTooltipText = label;
+
+    // 1. Direct `scrui` control binding if attached.
+    if (anyEl.mControl && setNativeControlTooltip(anyEl.mControl, label)) {
+        return;
+    }
+
+    // 2. Retail tooltip manager hover bridge (no duplicate listeners on re-sync).
+    if (anyEl.__simoderTooltipBound) {
+        return;
+    }
+    anyEl.__simoderTooltipBound = true;
+
+    const show = function () {
+        const current = anyEl.__simoderTooltipText;
+        if (!current) {
+            return;
+        }
+        const tipMgr = getTooltipManager();
+        if (!tipMgr) {
+            return;
+        }
+        try {
+            if (typeof tipMgr.ShowTooltip === "function") {
+                tipMgr.ShowTooltip(current, el);
+            } else if (typeof tipMgr.SetTooltipText === "function") {
+                tipMgr.SetTooltipText(current);
+                if (typeof tipMgr.Show === "function") {
+                    tipMgr.Show(el);
+                }
+            }
+        } catch (_e) {
+            // Retail tooltip manager API differs in this view; never fall back to fake CSS.
+        }
+    };
+
+    const hide = function () {
+        const tipMgr = getTooltipManager();
+        if (!tipMgr) {
+            return;
+        }
+        try {
+            if (typeof tipMgr.HideTooltip === "function") {
+                tipMgr.HideTooltip();
+            } else if (typeof tipMgr.Hide === "function") {
+                tipMgr.Hide();
+            }
+        } catch (_e) {
+            // Ignore hide errors from detached tooltip manager.
+        }
+    };
+
+    if (typeof el.addEventListener === "function") {
+        el.addEventListener("mouseover", show, false);
+        el.addEventListener("mouseout", hide, false);
+    }
+}
+
+/**
  * Walk live `scrui` controls in memory (including hidden dialog/window controls)
  * bounded to prevent unbounded traversal on cyclic mocks.
  */

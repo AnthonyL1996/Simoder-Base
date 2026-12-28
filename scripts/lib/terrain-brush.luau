@@ -1,0 +1,237 @@
+--[[ @summary Reusable terrain brush falloff math, stroke applicator, and rectangular delta Undo/Redo stack. ]]
+
+local exports = {}
+
+local CURVES = table.freeze({
+    "smoothstep",
+    "linear",
+    "gaussian",
+    "flat",
+})
+
+local MAX_RECT_SIDE = 128
+
+local function clamp(x, lo, hi)
+    if x < lo then return lo end
+    if x > hi then return hi end
+    return x
+end
+
+--[[ @summary Compute brush falloff weight in [0, 1] for normalized distance [0, 1], hardness [0, 1], and curve name. ]]
+exports.computeFalloff = function(distNorm, hardness, curve)
+    if distNorm >= 1 then return 0 end
+    if distNorm <= 0 then return 1 end
+    local h = clamp(type(hardness) == "number" and hardness or 0.5, 0, 1)
+    if distNorm <= h or h >= 0.9999 then
+        return 1
+    end
+    local t = (distNorm - h) / (1 - h)
+    local c = curve or "smoothstep"
+    if c == "flat" then
+        return 1
+    elseif c == "linear" then
+        return 1 - t
+    elseif c == "gaussian" then
+        return math.exp(-4.5 * t * t)
+    else
+        -- smoothstep
+        local inv = 1 - t
+        return inv * inv * (3 - 2 * inv)
+    end
+end
+
+--[[ @summary Convert a world-space circle to a clamped Store A raster rectangle (max 128x128). ]]
+exports.computeRect = function(info, worldX, worldY, radiusMeters)
+    if type(info) ~= "table" or type(info.side) ~= "number" or type(info.flatScale) ~= "number" then
+        return nil, "TERRAIN_INFO_INVALID"
+    end
+    if info.side <= 0 or info.flatScale <= 0 then
+        return nil, "TERRAIN_INFO_INVALID"
+    end
+    local rMeters = math.max(1, type(radiusMeters) == "number" and radiusMeters or 32)
+    local side = info.side
+    local u = (worldX / info.flatScale + 1) * 0.5
+    local v = (worldY / info.flatScale + 1) * 0.5
+    local cx = u * (side - 1)
+    local cy = v * (side - 1)
+    local cellMeters = info.flatScale / side
+    local rCells = math.max(1, math.min(MAX_RECT_SIDE * 0.5 - 1, rMeters / cellMeters))
+
+    local x0 = math.max(0, math.floor(cx - rCells))
+    local y0 = math.max(0, math.floor(cy - rCells))
+    local x1 = math.min(side - 1, math.ceil(cx + rCells))
+    local y1 = math.min(side - 1, math.ceil(cy + rCells))
+    if x1 < x0 or y1 < y0 then
+        return nil, "RECT_OUT_OF_BOUNDS"
+    end
+    local w = math.min(MAX_RECT_SIDE, x1 - x0 + 1)
+    local h = math.min(MAX_RECT_SIDE, y1 - y0 + 1)
+    return {
+        x0 = x0,
+        y0 = y0,
+        w = w,
+        h = h,
+        centerX = cx,
+        centerY = cy,
+        radiusCells = rCells,
+    }
+end
+
+local function cloneArray(src)
+    local out = table.create(#src)
+    for i = 1, #src do
+        out[i] = src[i]
+    end
+    return out
+end
+
+--[[ @summary Apply one brush stroke (raise/lower/smooth/flatten) using generic api.terrain and return its undo delta. ]]
+exports.applyStroke = function(terrainApi, worldX, worldY, params)
+    if type(terrainApi) ~= "table"
+        or type(terrainApi.getInfo) ~= "function"
+        or type(terrainApi.readHeightRect) ~= "function"
+        or type(terrainApi.writeHeightRect) ~= "function"
+    then
+        return nil, "TERRAIN_API_UNAVAILABLE"
+    end
+    local info = terrainApi.getInfo()
+    if type(info) ~= "table" then
+        return nil, "TERRAIN_NOT_LOADED"
+    end
+    local p = type(params) == "table" and params or {}
+    local mode = p.mode or "raise"
+    local rect, rectErr = exports.computeRect(info, worldX, worldY, p.radiusMeters)
+    if not rect then
+        return nil, rectErr
+    end
+    local before, readErr = terrainApi.readHeightRect(rect.x0, rect.y0, rect.w, rect.h)
+    if not before then
+        return nil, readErr or "READ_FAILED"
+    end
+
+    local after = cloneArray(before)
+    local strength = type(p.strength) == "number" and p.strength or 1.0
+    local hardness = type(p.hardness) == "number" and p.hardness or 0.35
+    local curve = p.curve or "smoothstep"
+    local w = rect.w
+    local h = rect.h
+    local targetMeters = p.targetMeters
+
+    if mode == "flatten" and type(targetMeters) ~= "number" then
+        local cxi = clamp(math.floor(rect.centerX + 0.5) - rect.x0, 0, w - 1)
+        local cyi = clamp(math.floor(rect.centerY + 0.5) - rect.y0, 0, h - 1)
+        targetMeters = before[cyi * w + cxi + 1] or 0
+    end
+
+    local mean = 0
+    if mode == "smooth" then
+        local sum = 0
+        for i = 1, #before do
+            sum += before[i]
+        end
+        mean = (#before > 0) and (sum / #before) or 0
+    end
+
+    local minH = info.heightBias
+    local maxH = info.heightBias + info.maxScale
+    for dy = 0, h - 1 do
+        local wy = rect.y0 + dy
+        for dx = 0, w - 1 do
+            local wx = rect.x0 + dx
+            local dist = math.sqrt((wx - rect.centerX) ^ 2 + (wy - rect.centerY) ^ 2)
+            local distNorm = dist / rect.radiusCells
+            if distNorm < 1 then
+                local weight = exports.computeFalloff(distNorm, hardness, curve)
+                local idx = dy * w + dx + 1
+                local z = before[idx]
+                local nextZ = z
+                if mode == "raise" then
+                    nextZ = z + strength * weight
+                elseif mode == "lower" then
+                    nextZ = z - strength * weight
+                elseif mode == "flatten" then
+                    local alpha = clamp(strength * weight, 0, 1)
+                    nextZ = z + (targetMeters - z) * alpha
+                elseif mode == "smooth" then
+                    local alpha = clamp(strength * weight, 0, 1)
+                    local nSum = 0
+                    local nCount = 0
+                    for ny = math.max(0, dy - 1), math.min(h - 1, dy + 1) do
+                        for nx = math.max(0, dx - 1), math.min(w - 1, dx + 1) do
+                            nSum += before[ny * w + nx + 1]
+                            nCount += 1
+                        end
+                    end
+                    local avg = (nCount > 0) and (nSum / nCount) or mean
+                    nextZ = z + (avg - z) * alpha
+                end
+                after[idx] = clamp(nextZ, minH, maxH)
+            end
+        end
+    end
+
+    local written, writeErr = terrainApi.writeHeightRect(rect.x0, rect.y0, rect.w, rect.h, after)
+    if not written then
+        return nil, writeErr or "WRITE_FAILED"
+    end
+    return {
+        x0 = rect.x0,
+        y0 = rect.y0,
+        w = rect.w,
+        h = rect.h,
+        before = before,
+        after = after,
+        written = written,
+    }
+end
+
+--[[ @summary Create a bounded Undo/Redo stack storing rectangular height deltas. ]]
+exports.createUndoStack = function(maxDepth)
+    local cap = math.max(1, math.floor(type(maxDepth) == "number" and maxDepth or 32))
+    local undoList = {}
+    local redoList = {}
+
+    return table.freeze({
+        push = function(delta)
+            if type(delta) ~= "table" then return end
+            table.insert(undoList, delta)
+            if #undoList > cap then
+                table.remove(undoList, 1)
+            end
+            redoList = {}
+        end,
+        undo = function(terrainApi)
+            local delta = table.remove(undoList)
+            if not delta then return false, "UNDO_EMPTY" end
+            local written, err = terrainApi.writeHeightRect(delta.x0, delta.y0, delta.w, delta.h, delta.before)
+            if not written then
+                table.insert(undoList, delta)
+                return false, err or "WRITE_FAILED"
+            end
+            table.insert(redoList, delta)
+            return true
+        end,
+        redo = function(terrainApi)
+            local delta = table.remove(redoList)
+            if not delta then return false, "REDO_EMPTY" end
+            local written, err = terrainApi.writeHeightRect(delta.x0, delta.y0, delta.w, delta.h, delta.after)
+            if not written then
+                table.insert(redoList, delta)
+                return false, err or "WRITE_FAILED"
+            end
+            table.insert(undoList, delta)
+            return true
+        end,
+        depths = function()
+            return #undoList, #redoList
+        end,
+        clear = function()
+            undoList = {}
+            redoList = {}
+        end,
+    })
+end
+
+exports.CURVES = CURVES
+
+return table.freeze(exports)

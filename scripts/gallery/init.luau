@@ -4,6 +4,7 @@ local VanillaButtons = require("./vanilla/buttons")
 local VanillaIconButtons = require("./vanilla/icon_buttons")
 local VanillaForms = require("./vanilla/forms")
 local VanillaNav = require("./vanilla/navigation_containers")
+local VanillaTooltip = require("./vanilla/tooltip")
 local CustomButtons = require("./custom/buttons")
 local CustomForms = require("./custom/forms")
 local CustomNav = require("./custom/navigation")
@@ -15,6 +16,7 @@ local PAGE_GROUPS = {
     VanillaIconButtons,
     VanillaForms,
     VanillaNav,
+    VanillaTooltip,
     CustomButtons,
     CustomForms,
     CustomNav,
