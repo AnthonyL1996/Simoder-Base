@@ -109,11 +109,26 @@ export function installTelemetryHooks(host: any): void {
         for (let i = 0; i < levels.length; i += 1) {
             const method = levels[i];
             const mapped = method === "log" ? "info" : method;
+            if (method === "error" && typeof w.console.error === "function") {
+                host.__nativeConsoleWake = w.console.error.__simoderCaptureV1 === true
+                    ? w.console.error.__simoderCaptureOriginal
+                    : w.console.error;
+            }
             const installed = tryWrap(w.console, method, (orig) => function (this: any) {
                 try { pushConsoleLog(host, mapped, "EAWebKit::Console", formatArgs(arguments)); } catch (_e) {}
                 return orig.apply(this, arguments);
             }, host);
             capture.hooks.console = capture.hooks.console || installed;
+        }
+        if (typeof w.__simoderNotifyEvent !== "function" && w.Client && w.simcity && !w.__simoderAppWindowId) {
+            w.__simoderNotifyEvent = function () {
+                if (host.__inApplyPatch || host.__wakeScheduled) { return; }
+                const fn = host.__nativeConsoleWake;
+                if (typeof fn === "function") {
+                    host.__wakeScheduled = true;
+                    try { fn.call(w.console, "__SIMODER_UI_WAKE__"); } catch (_e) {}
+                }
+            };
         }
     }
 

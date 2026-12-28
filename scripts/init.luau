@@ -19,6 +19,7 @@ local Regions = require("./services/regions")
 local ModSettings = require("./services/mod-settings")
 local TerrainBrush = require("./lib/terrain-brush")
 local Drawer = require("./services/drawer")
+local WorldOverlay = require("./services/world-overlay")
 local controller = nil
 local exports = {}
 
@@ -90,6 +91,10 @@ exports.onEnable = function()
                     { budgets = budgets }
                 )
             end, stop = stop },
+        { id = "world-overlay", dependencies = {}, critical = false,
+            start = function()
+                return WorldOverlay.create(host)
+            end, stop = stop },
         { id = "drawer", dependencies = { "ui-manager" }, critical = false,
             start = function(dependencies)
                 return Drawer.create(host, dependencies["ui-manager"])
@@ -107,13 +112,14 @@ exports.onEnable = function()
                     dependencies["drawer"]
                 )
             end, stop = stop },
-        { id = "gallery-catalog", dependencies = { "mod-interfaces", "drawer" }, critical = false,
+        { id = "gallery-catalog", dependencies = { "mod-interfaces", "drawer", "world-overlay" }, critical = false,
             start = function(dependencies)
                 local modInterfaces = dependencies["mod-interfaces"]
                 local baseIfaces = modInterfaces.forMod("simoder.base", "Simoder Base", 1)
                 local baseExport = table.clone(TerrainBrush)
                 baseExport.terrainBrush = TerrainBrush
                 baseExport.drawer = dependencies["drawer"]
+                baseExport.worldOverlay = dependencies["world-overlay"]
                 baseIfaces.export(baseExport, { name = "simoder.base.terrainBrush", version = 1 })
                 local hasCatalog = false
                 if type(host) == "table" and type(host.mods) == "table" and type(host.mods.list) == "function" then
@@ -148,6 +154,7 @@ exports.onEnable = function()
         ["mod-settings"] = controller.get("mod-settings"),
         ["mods-ui"] = controller.get("mods-ui"),
         drawer = controller.get("drawer"),
+        ["world-overlay"] = controller.get("world-overlay"),
         consent = controller.get("consent"),
     })
 end

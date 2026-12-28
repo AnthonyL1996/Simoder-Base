@@ -550,10 +550,10 @@ test("opening TF loads native Parks palette 0xE99FFF56 with PaletteSubCategoryBu
     assert.equal(env.getVanillaSelectCalls(), 0, "mod tool must NOT call vanilla SelectTool");
     assert.equal(host.events[1].action, "terraform:mode:lower");
 
-    // Hovering a mod tool hides rollover instead of querying EA with synthetic ID.
+    // Hovering a mod tool populates the native PaletteRolloverPreview layout instead of querying EA.
     env.handler.mRolloverButton = env.palettePanel.mChildren[0].btn;
     env.handler.UpdateRollover(false);
-    assert.equal(env.rolloverLayout.mIsVisible, false);
+    assert.equal(env.rolloverLayout.mIsVisible, true);
 
     // Switch subcategory tab to Water via native LoadTools.
     const waterSubBtn = env.subCatBtnsContainer.mChildren[1].btn;

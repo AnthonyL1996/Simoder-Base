@@ -232,6 +232,114 @@ exports.createUndoStack = function(maxDepth)
     })
 end
 
+local WorldOverlay = require("../services/world-overlay")
+
+local DEFAULT_PREVIEW_LAYER_ID = "terrain_brush_preview"
+local MAX_STRENGTH_METERS = 10.0
+
+local MODE_COLORS = table.freeze({
+    raise = WorldOverlay.PALETTE.valid,
+    lower = WorldOverlay.PALETTE.warning,
+    smooth = WorldOverlay.PALETTE.info,
+    flatten = WorldOverlay.PALETTE.accent,
+    water = WorldOverlay.PALETTE.water,
+})
+
+local function defaultAlphas(strength)
+    local t = clamp((type(strength) == "number" and strength or 2.5) / MAX_STRENGTH_METERS, 0, 1)
+    local outer = math.floor(190 + 65 * t + 0.5)
+    local inner = math.floor(145 + 95 * t + 0.5)
+    local fill = math.floor(32 + 40 * t + 0.5)
+    return outer, inner, fill
+end
+
+--[[ @summary Compose a generic cursor-anchored world-overlay layer for a terrain brush preview. ]]
+exports.buildPreviewLayer = function(params)
+    local p = type(params) == "table" and params or {}
+    local mode = type(p.mode) == "string" and p.mode or "raise"
+    local baseRgb = MODE_COLORS[mode] or WorldOverlay.PALETTE.neutral
+    if type(p.colorRgb) == "number" then
+        baseRgb = bit32.band(math.floor(p.colorRgb), 0x00FFFFFF)
+    end
+    local radius = clamp(type(p.radiusMeters) == "number" and p.radiusMeters or 64, 2, 512)
+    local hardness = clamp(type(p.hardness) == "number" and p.hardness or 0.35, 0, 1)
+    local strength = clamp(type(p.strength) == "number" and p.strength or 2.5, 0.05, MAX_STRENGTH_METERS)
+    local defOuterA, defInnerA, defFillA = defaultAlphas(strength)
+
+    local outerColor = type(p.outlineColor) == "number" and p.outlineColor or WorldOverlay.argb(defOuterA, baseRgb)
+    local fillColor = type(p.fillColor) == "number" and p.fillColor or WorldOverlay.argb(defFillA, baseRgb)
+    local innerColor = type(p.innerOutlineColor) == "number" and p.innerOutlineColor
+        or WorldOverlay.argb(defInnerA, WorldOverlay.lighten(baseRgb, 0.45))
+
+    local outlineW = (type(p.outlineWidthMeters) == "number" and p.outlineWidthMeters > 0)
+        and clamp(p.outlineWidthMeters, 0.25, 32)
+        or clamp(radius * 0.065, 1.2, 6.0)
+    outlineW = math.min(outlineW, radius * 0.9)
+    local fillOuterR = math.max(0.2, radius - outlineW * 0.5)
+    local innerR = radius * hardness
+
+    local primitives = {}
+    if bit32.rshift(fillColor, 24) > 0 then
+        local fadeZero = bit32.band(fillColor, 0x00FFFFFF)
+        if hardness > 0.05 and innerR > 0.25 and innerR < fillOuterR then
+            primitives[#primitives + 1] = WorldOverlay.disc(innerR, fillColor, fillColor, { liftMeters = 0.35 })
+            primitives[#primitives + 1] = WorldOverlay.annulus({
+                innerRadius = innerR,
+                outerRadius = fillOuterR,
+                colorInner = fillColor,
+                colorOuter = fadeZero,
+                liftMeters = 0.35,
+            })
+        else
+            primitives[#primitives + 1] = WorldOverlay.disc(fillOuterR, fillColor, fadeZero, { liftMeters = 0.35 })
+        end
+    end
+
+    primitives[#primitives + 1] = WorldOverlay.ring(radius, outlineW, outerColor, { liftMeters = 0.39 })
+
+    if hardness > 0.05 and innerR > 1.5 then
+        local innerW = math.min(clamp(outlineW * 0.5, 0.4, 2.0), innerR * 0.5)
+        primitives[#primitives + 1] = WorldOverlay.ring(innerR, innerW, innerColor, { liftMeters = 0.41 })
+    end
+
+    if p.showCenterDot ~= false then
+        local dotSize = clamp(radius * 0.045, 0.9, 3.0)
+        local dotColor = WorldOverlay.argb(235, WorldOverlay.lighten(baseRgb, 0.7))
+        primitives[#primitives + 1] = WorldOverlay.diamond(dotSize, dotColor, { liftMeters = 0.45 })
+    end
+
+    return {
+        anchor = "cursor",
+        visible = true,
+        primitives = primitives,
+    }
+end
+
+--[[ @summary Update the terrain brush preview using the generic worldOverlay service. ]]
+exports.setPreview = function(worldOverlay, params, layerId)
+    if type(worldOverlay) ~= "table" or type(worldOverlay.setLayer) ~= "function" then
+        return false, "WORLD_OVERLAY_UNAVAILABLE"
+    end
+    local id = layerId or DEFAULT_PREVIEW_LAYER_ID
+    if type(params) ~= "table" or params.active == false then
+        if type(worldOverlay.clearLayer) == "function" then
+            pcall(worldOverlay.clearLayer, id)
+        end
+        return true
+    end
+    local ok, err = worldOverlay.setLayer(id, exports.buildPreviewLayer(params))
+    return ok, err
+end
+
+--[[ @summary Hide the terrain brush preview layer. ]]
+exports.clearPreview = function(worldOverlay, layerId)
+    if type(worldOverlay) ~= "table" or type(worldOverlay.clearLayer) ~= "function" then
+        return false
+    end
+    pcall(worldOverlay.clearLayer, layerId or DEFAULT_PREVIEW_LAYER_ID)
+    return true
+end
+
 exports.CURVES = CURVES
 
 return table.freeze(exports)

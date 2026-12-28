@@ -303,6 +303,7 @@ function fitModalScrollPanels(host: any, doc: Document): void {
 }
 
 export default function applyPatch(rawPacket: string): string {
+    let activeHost: any = null;
     try {
         const packet = JSON.parse(rawPacket);
         if (!window || !window.document) {
@@ -325,6 +326,9 @@ export default function applyPatch(rawPacket: string): string {
             };
         }
         const host = w.__simoderUiHost;
+        activeHost = host;
+        host.__inApplyPatch = true;
+        host.__wakeScheduled = false;
         applyUiLimits(host, packet);
         host.consoleLogs = host.consoleLogs || [];
         // Generic page-side hook for the host QA transport: the host forwards a requested
@@ -353,8 +357,6 @@ export default function applyPatch(rawPacket: string): string {
             if (observedContext && (obs.phase === "main.menu" || obs.phase === "loading")) {
                 rememberRegionContext(observedContext);
             }
-            syncCustomLayouts(host, doc);
-            syncNativeModalControls(host);
             return JSON.stringify({
                 ok: true,
                 observation: obs,
@@ -364,6 +366,7 @@ export default function applyPatch(rawPacket: string): string {
                 activeRegionTemplate: (observedContext && observedContext.templateName) ? String(observedContext.templateName) : null,
                 activeCityUid: resolveActiveCityUid(observedContext),
                 needsGameCss: !hasNativeGameStyles(doc),
+                needsGameLayouts: !host.gameLayoutsReady,
                 gameAssetsRequestV1: assetRequestFor(host, doc, null),
             });
         }
@@ -383,16 +386,20 @@ export default function applyPatch(rawPacket: string): string {
 
         let gameLayoutsChanged = false;
         if (packet.op === "sync") {
-            let layouts: any = {};
             if (packet.gameLayoutsRaw && typeof packet.gameLayoutsRaw === "object") {
-                layouts = composeRawGameLayouts(packet.gameLayoutsRaw);
-            } else if (packet.gameLayouts && typeof packet.gameLayouts === "object") {
-                layouts = packet.gameLayouts;
+                const layouts = composeRawGameLayouts(packet.gameLayoutsRaw);
+                const layoutFingerprint = JSON.stringify(layouts);
+                gameLayoutsChanged = host.gameLayoutFingerprint !== layoutFingerprint;
+                host.gameLayoutFingerprint = layoutFingerprint;
+                host.gameLayouts = layouts;
+                host.gameLayoutsReady = true;
+            } else if (packet.gameLayouts && typeof packet.gameLayouts === "object" && Object.keys(packet.gameLayouts).length > 0) {
+                const layoutFingerprint = JSON.stringify(packet.gameLayouts);
+                gameLayoutsChanged = host.gameLayoutFingerprint !== layoutFingerprint;
+                host.gameLayoutFingerprint = layoutFingerprint;
+                host.gameLayouts = packet.gameLayouts;
+                host.gameLayoutsReady = true;
             }
-            const layoutFingerprint = JSON.stringify(layouts);
-            gameLayoutsChanged = host.gameLayoutFingerprint !== layoutFingerprint;
-            host.gameLayoutFingerprint = layoutFingerprint;
-            host.gameLayouts = layouts;
         }
         let gameCssChanged = false;
         let assetsRequest: GameAssetsRequest | null = null;
@@ -466,8 +473,40 @@ export default function applyPatch(rawPacket: string): string {
         }
         host.activeNativePatches = nativeItems;
 
+        const nonDrawerParts: any[] = [];
+        for (let i = 0; i < active.length; i += 1) {
+            const p = active[i];
+            if (!p || p.slot === "city.drawer" || p.slot === "region.drawer") {
+                continue;
+            }
+            nonDrawerParts.push({
+                patchId: p.patchId,
+                op: p.op,
+                target: p.target,
+                slot: p.slot,
+                priority: p.priority,
+                ownerGeneration: p.ownerGeneration,
+                node: p.node,
+            });
+        }
+        const nativeSigParts: any[] = [];
+        for (let i = 0; i < nativeItems.length; i += 1) {
+            const n = nativeItems[i];
+            nativeSigParts.push({
+                patchId: n.patchId,
+                op: n.op,
+                target: n.target,
+                slot: n.slot,
+                priority: n.priority,
+                ownerGeneration: n.ownerGeneration,
+                node: n.node,
+            });
+        }
+        const nonDrawerSig = JSON.stringify({ active: nonDrawerParts, native: nativeSigParts });
+        const nonDrawerChanged = host.nonDrawerSig !== nonDrawerSig;
+
         const reqReloadGen = typeof packet.reloadGen === "number" ? packet.reloadGen : 0;
-        let needsReconcile = gameCssChanged || gameLayoutsChanged || host.revision !== packet.revision || host.lastPhase !== obs.phase || host.reloadGen !== reqReloadGen;
+        let needsReconcile = gameCssChanged || gameLayoutsChanged || nonDrawerChanged || host.lastPhase !== obs.phase || host.reloadGen !== reqReloadGen;
         const loadingStage = obs.loading ? obs.loading.stage : "";
         const loadingProgress = obs.loading ? obs.loading.progress : null;
         const loadingOwner = obs.loading && obs.loading.visible ? getLoadingStatusOwner() : null;
@@ -602,6 +641,7 @@ export default function applyPatch(rawPacket: string): string {
                 }, 0);
             }
             host.revision = packet.revision;
+            host.nonDrawerSig = nonDrawerSig;
             host.reloadGen = reqReloadGen;
             host.lastPhase = obs.phase;
             host.lastLoadingStage = loadingStage;
@@ -640,6 +680,7 @@ export default function applyPatch(rawPacket: string): string {
                 fitModalScrollPanels(host, doc);
             }
             syncCustomLayouts(host, doc);
+            host.revision = packet.revision;
         }
 
         syncNativeModalControls(host);
@@ -648,6 +689,7 @@ export default function applyPatch(rawPacket: string): string {
             rememberRegionContext(reportedContext);
         }
         if (needsReconcile) { traceLoadingSurface(host, doc, loadingOwner, obs.loading); }
+        host.__wakeScheduled = false;
         return JSON.stringify({
             ok: true,
             observation: obs,
@@ -662,10 +704,15 @@ export default function applyPatch(rawPacket: string): string {
             activeRegionTemplate: (reportedContext && reportedContext.templateName) ? String(reportedContext.templateName) : null,
             activeCityUid: resolveActiveCityUid(reportedContext),
             needsGameCss: !hasNativeGameStyles(doc),
+            needsGameLayouts: !host.gameLayoutsReady,
             gameAssetsRequestV1: assetRequestFor(host, doc, assetsRequest),
             limitsTelemetry: uiLimitsTelemetry(host),
         });
     } catch (err: any) {
         return JSON.stringify({ ok: false, error: String((err && err.message) || err) });
+    } finally {
+        if (activeHost) {
+            activeHost.__inApplyPatch = false;
+        }
     }
 }

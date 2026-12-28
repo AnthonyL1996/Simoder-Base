@@ -82,6 +82,12 @@ local function serializeItem(item, index)
         text = item.sublabel,
         tooltip = item.description or item.tooltip,
         icon = item.icon,
+        source = item.image,
+        meta = {
+            stats = item.stats,
+            cost = item.cost,
+            upkeep = item.upkeep,
+        },
         active = item.active == true,
         tone = isToggle and "toggle" or "action",
         disabled = item.disabled == true,
@@ -228,12 +234,21 @@ exports.create = function(host, uiManager)
                 if ev.action == toggleAction then
                     group.expanded = not group.expanded
                     applyGroup(group)
+                    if type(group.onExpandedChange) == "function" then
+                        pcall(group.onExpandedChange, group.expanded)
+                    end
                 elseif ev.action == openAction and group.expanded ~= true then
                     group.expanded = true
                     applyGroup(group)
+                    if type(group.onExpandedChange) == "function" then
+                        pcall(group.onExpandedChange, true)
+                    end
                 elseif ev.action == closeAction and group.expanded ~= false then
                     group.expanded = false
                     applyGroup(group)
+                    if type(group.onExpandedChange) == "function" then
+                        pcall(group.onExpandedChange, false)
+                    end
                 elseif string.sub(ev.action, 1, #subcatPrefix) == subcatPrefix then
                     group.activeSubcategoryId = string.sub(ev.action, #subcatPrefix + 1)
                     applyGroup(group)
@@ -312,6 +327,7 @@ exports.create = function(host, uiManager)
             activeSubcategoryId = spec.activeSubcategoryId,
             sidePanel = spec.sidePanel,
             onSidePanelEvent = spec.onSidePanelEvent,
+            onExpandedChange = spec.onExpandedChange,
             visible = spec.visible ~= false,
             expanded = false,
         }
@@ -370,8 +386,13 @@ exports.create = function(host, uiManager)
         local cfg = resolveViewConfig(viewName)
         local g = groups[groupKey(cfg.view, id)]
         if not g then return end
-        g.expanded = expanded == true
+        local next = expanded == true
+        local changed = g.expanded ~= next
+        g.expanded = next
         applyGroup(g)
+        if changed and type(g.onExpandedChange) == "function" then
+            pcall(g.onExpandedChange, next)
+        end
     end
 
     local function unregisterGroup(id, viewName)
@@ -405,8 +426,11 @@ exports.create = function(host, uiManager)
                 activeViews[viewName] = nowActive
                 if not nowActive then
                     for _, g in pairs(groups) do
-                        if g.view == viewName then
+                        if g.view == viewName and g.expanded then
                             g.expanded = false
+                            if type(g.onExpandedChange) == "function" then
+                                pcall(g.onExpandedChange, false)
+                            end
                         end
                     end
                 end

@@ -36,6 +36,22 @@ const CITY_WIN_UNLOCK_DEFAULT = 219781060;
 const CITY_WIN_DLC_UNLOCK_ID = 263666682;
 const CITY_ANIM_MOUSEOVER_ID = 245429366;
 const CITY_TXT_CATEGORY_NAME_DEFAULT = 250208043;
+const CITY_ROLLOVER_LAYOUT = "Layouts/PaletteRolloverPreview.js";
+const CITY_ROLLOVER_NAME_ID = 173289992;
+const CITY_ROLLOVER_DESC_ID = 173349051;
+const CITY_ROLLOVER_DESC_WRAP_ID = 238865488;
+const CITY_ROLLOVER_MARQUEE_ID = 232538146;
+const CITY_ROLLOVER_MORE_INFO_ID = 245866218;
+const CITY_ROLLOVER_MORE_INFO_ROW_BASE = 246544000;
+const CITY_ROLLOVER_MORE_INFO_TXT_BASE = 246546704;
+const CITY_ROLLOVER_LOCKED_BG_ID = 230914691;
+const CITY_ROLLOVER_LOCKED_ICON_ID = 232453066;
+const CITY_ROLLOVER_LOCKED_TEXT_ID = 232453067;
+const CITY_ROLLOVER_REGIONAL_ID = 243440736;
+const CITY_ROLLOVER_COST_ID = 173348034;
+const CITY_ROLLOVER_UPKEEP_ID = 173348037;
+const CITY_ROLLOVER_UPKEEP_SEP_ID = 238175217;
+const CITY_ROLLOVER_ARROW_ID = 231594633;
 const CITY_INFO_CONTAINER_ID = 185017193;
 const CITY_LAYER_TOGGLE_CONTAINER_ID = 186757736;
 const CITY_SIM_ICON_WINDOW_ID = 247683512;
@@ -782,6 +798,64 @@ function populateNativeSubcategories(
     }
 }
 
+function itemsContentSignature(groupId: string, activeSubId: string | null, items: any[]): string {
+    const stripped: any[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+        const it = items[i] || {};
+        stripped.push({
+            id: it.id,
+            label: it.label,
+            text: it.text,
+            sublabel: it.sublabel,
+            tooltip: it.tooltip,
+            icon: it.icon,
+            source: it.source,
+            disabled: it.disabled === true,
+            tone: it.tone,
+            toggle: it.toggle,
+            action: it.action,
+            meta: it.meta,
+        });
+    }
+    return groupId + ":" + String(activeSubId || "") + ":" + JSON.stringify(stripped);
+}
+
+function syncToolCardSelectionInPlace(
+    state: any,
+    handler: any,
+    pair: DrawerGroupPair,
+    activeSubId: string | null,
+    items: any[],
+): boolean {
+    if (!handler || !Array.isArray(handler.mToolButtons) || handler.mToolButtons.length !== items.length) {
+        return false;
+    }
+    let nextSelected: any = null;
+    for (let r = 0; r < items.length; r += 1) {
+        const btn = handler.mToolButtons[r];
+        const item = items[r];
+        if (!btn || !item) {
+            return false;
+        }
+        const toolId = syntheticToolId(pair.groupId, String(activeSubId || "default"), String(item.id || r));
+        if (btn.mUserData !== toolId) {
+            return false;
+        }
+        const isActive = item.active === true;
+        if (typeof btn.SetSelected === "function") {
+            btn.SetSelected(isActive);
+        }
+        if (isActive) {
+            nextSelected = btn;
+        }
+        if (state.toolById && state.toolById[toolId]) {
+            state.toolById[toolId].item = item;
+        }
+    }
+    handler.mSelectedToolButton = nextSelected;
+    return true;
+}
+
 function populateNativeToolCards(
     state: any,
     handler: any,
@@ -814,6 +888,10 @@ function populateNativeToolCards(
     }
     const scrollParent = palettePanel.mParentControl || palettePanel;
     const items = getItemsForActiveSubcategory(pair, activeSubId);
+    const subKey = pair.groupId + ":" + String(activeSubId || "");
+    const sameSub = state.lastSubKey === subKey;
+    state.lastSubKey = subKey;
+    const prevPageIndex = sameSub && typeof handler.mPageIndex === "number" ? handler.mPageIndex : 0;
     const selectBtnId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kBtnIDSelectTool)
         || CITY_BTN_SELECT_TOOL_DEFAULT;
     const iconId = (simcity && simcity.cToolPaletteUIHandler && simcity.cToolPaletteUIHandler.kWinIDToolIcon)
@@ -846,9 +924,6 @@ function populateNativeToolCards(
         const page = Math.floor(r / perPage);
         if (typeof card.SetPosition === "function") {
             card.SetPosition((r % perPage) * cardW + page * parentW, panelH - cardH, cardW, cardH);
-        }
-        if (typeof card.SetVisibility === "function") {
-            card.SetVisibility(r < perPage);
         }
         totalPages = Math.max(totalPages, page + 1);
 
@@ -917,18 +992,28 @@ function populateNativeToolCards(
         };
     }
 
+    const targetPage = Math.max(0, Math.min(totalPages - 1, prevPageIndex));
+    for (let r = 0; r < handler.mToolButtons.length; r += 1) {
+        const btn = handler.mToolButtons[r];
+        const card = btn && typeof btn.GetParentLayout === "function" ? btn.GetParentLayout() : null;
+        if (card && typeof card.SetVisibility === "function") {
+            card.SetVisibility(Math.floor(r / perPage) === targetPage);
+        }
+    }
+
     handler.mNumItemsPerPage = perPage;
-    handler.mPageIndex = 0;
+    handler.mPageIndex = targetPage;
     handler.mNumTotalPages = totalPages;
     if (typeof palettePanel.SetPosition === "function") {
         const parentW = typeof scrollParent.mWidth === "number" && scrollParent.mWidth > 0 ? scrollParent.mWidth : 390;
         const panelH = typeof palettePanel.mHeight === "number" && palettePanel.mHeight > 0 ? palettePanel.mHeight : 92;
-        palettePanel.SetPosition(0, 0, parentW * totalPages, panelH);
+        palettePanel.SetPosition(-targetPage * parentW, 0, parentW * totalPages, panelH);
     }
     if (typeof handler.UpdateScrollButtons === "function") {
         handler.UpdateScrollButtons();
     }
     state.lastItemsSig = pair.groupId + ":" + String(activeSubId || "") + ":" + JSON.stringify(items);
+    state.lastItemsContentSig = itemsContentSignature(pair.groupId, activeSubId, items);
 }
 
 function openModCityPalette(host: any, handler: any, state: any, modGroupId: string, catId: number): void {
@@ -944,8 +1029,19 @@ function openModCityPalette(host: any, handler: any, state: any, modGroupId: str
         setCityCategoryButtonVisibility(state.groups[prevOpenId], false);
         emitDrawerAction(host, state.groups[prevOpenId], "drawer:close:city:" + prevOpenId);
     }
+    if (prevOpenId !== modGroupId) {
+        state.lastSubKey = "";
+    }
 
     const entry: CityModEntry = state.groups[modGroupId];
+    // Discard any active vanilla tool (e.g. Plant Forest / Roads) when entering a mod category.
+    if (typeof handler.SetActiveToolButton === "function") {
+        handler.SetActiveToolButton(null);
+    }
+    const scrui = getScrui();
+    if (scrui && typeof scrui.PostGameCommand === "function") {
+        scrui.PostGameCommand("deselecttool");
+    }
     if (typeof handler.SetCategoryButtonsState === "function") {
         handler.SetCategoryButtonsState(entry.btn);
     }
@@ -1028,6 +1124,167 @@ function closeModCityPalette(host: any, handler: any, state: any): void {
     if (prevEntry) {
         setCityCategoryButtonVisibility(prevEntry, false);
         emitDrawerAction(host, prevEntry, "drawer:close:city:" + prevId);
+    }
+    if (handler && handler.mRolloverLayout) {
+        handler.mRolloverLayout.__simoderToolId = null;
+        if (typeof handler.mRolloverLayout.SetVisibility === "function") {
+            handler.mRolloverLayout.SetVisibility(false);
+        }
+    }
+}
+
+function showModToolRollover(handler: any, info: any): void {
+    const mgr = getUiManager();
+    const scrui = getScrui();
+    const btn = handler && handler.mRolloverButton;
+    if (!mgr || typeof mgr.LoadAndCacheLayout !== "function" || !btn || !info || !info.item) {
+        console.warn("[Simoder Drawer] rollover skipped: mgr/btn/item missing", !!mgr, !!btn, !!(info && info.item));
+        return;
+    }
+    const toolId = btn.mUserData;
+    if (
+        handler.mRolloverLayout
+        && handler.mRolloverLayout.mIsVisible
+        && handler.mRolloverLayout.__simoderToolId === toolId
+    ) {
+        return;
+    }
+    const item = info.item;
+    const parent = (handler.mRolloverLayout && handler.mRolloverLayout.mParentControl)
+        || (handler.mPanelLayout && handler.mPanelLayout.mParentControl)
+        || null;
+    if (!parent) {
+        console.warn("[Simoder Drawer] rollover skipped: no parent control");
+        return;
+    }
+    if (handler.mRolloverLayout && typeof handler.mRolloverLayout.DestroyControl === "function") {
+        handler.mRolloverLayout.DestroyControl();
+    }
+    const layout = mgr.LoadAndCacheLayout(CITY_ROLLOVER_LAYOUT, parent);
+    if (!layout || typeof layout.FindControlByID !== "function") {
+        console.warn("[Simoder Drawer] rollover skipped: layout load failed");
+        return;
+    }
+    handler.mRolloverLayout = layout;
+    layout.__simoderToolId = toolId;
+    if (typeof layout.Reparent === "function") {
+        layout.Reparent(parent);
+    }
+    if (typeof layout.SetVisibility === "function") {
+        layout.SetVisibility(false);
+        layout.SetVisibility(true);
+    }
+
+    const nameCtrl = layout.FindControlByID(CITY_ROLLOVER_NAME_ID);
+    if (nameCtrl && typeof nameCtrl.SetRawText === "function") {
+        nameCtrl.SetRawText(String(item.label || item.id || ""));
+    }
+    const descText = String(item.tooltip || item.text || "");
+    const descCtrl = layout.FindControlByID(CITY_ROLLOVER_DESC_ID);
+    const descWrap = layout.FindControlByID(CITY_ROLLOVER_DESC_WRAP_ID);
+    if (descCtrl && typeof descCtrl.SetRawText === "function") {
+        descCtrl.SetRawText(descText);
+    }
+    if (descCtrl && typeof descCtrl.GetTextHeight === "function" && typeof descCtrl.SetHeight === "function") {
+        const h = descText.length > 0 ? Math.max(18, descCtrl.GetTextHeight()) : 0;
+        descCtrl.SetHeight(h);
+        if (descWrap && typeof descWrap.SetHeight === "function") {
+            descWrap.SetHeight(h);
+        }
+    }
+
+    const marquee = layout.FindControlByID(CITY_ROLLOVER_MARQUEE_ID);
+    const imgSrc = String(item.source || item.icon || "");
+    if (marquee) {
+        if (isImagePath(imgSrc) && typeof marquee.SetWindowImage === "function") {
+            marquee.SetWindowImage(imgSrc);
+            if (typeof marquee.SetVisibility === "function") { marquee.SetVisibility(true); }
+        } else if (typeof marquee.SetVisibility === "function") {
+            marquee.SetVisibility(false);
+        }
+    }
+
+    // Hide vanilla-only locked / regional / badge rows.
+    const lockedBg = layout.FindControlByID(CITY_ROLLOVER_LOCKED_BG_ID);
+    if (lockedBg && typeof lockedBg.SetVisibility === "function") { lockedBg.SetVisibility(false); }
+    const lockedIcon = layout.FindControlByID(CITY_ROLLOVER_LOCKED_ICON_ID);
+    if (lockedIcon && typeof lockedIcon.SetVisibility === "function") { lockedIcon.SetVisibility(false); }
+    const lockedText = layout.FindControlByID(CITY_ROLLOVER_LOCKED_TEXT_ID);
+    if (lockedText && typeof lockedText.SetVisibility === "function") { lockedText.SetVisibility(false); }
+    const regional = layout.FindControlByID(CITY_ROLLOVER_REGIONAL_ID);
+    if (regional && typeof regional.SetVisibility === "function") { regional.SetVisibility(false); }
+
+    const meta = item.meta && typeof item.meta === "object" ? item.meta : {};
+    const stats = Array.isArray(meta.stats) ? meta.stats : [];
+    const moreInfo = layout.FindControlByID(CITY_ROLLOVER_MORE_INFO_ID);
+    if (moreInfo && typeof moreInfo.SetVisibility === "function") {
+        moreInfo.SetVisibility(stats.length > 0);
+        if (stats.length > 0) {
+            const firstRow = layout.FindControlByID(CITY_ROLLOVER_MORE_INFO_ROW_BASE);
+            const rowH = firstRow && typeof firstRow.mHeight === "number" ? firstRow.mHeight : 20;
+            if (typeof moreInfo.SetHeight === "function") {
+                moreInfo.SetHeight(rowH * stats.length);
+            }
+            const children = Array.isArray(moreInfo.mChildren) ? moreInfo.mChildren : [];
+            for (let i = 0; i < Math.max(children.length, stats.length); i += 1) {
+                const row = layout.FindControlByID(CITY_ROLLOVER_MORE_INFO_ROW_BASE + i);
+                if (!row) { continue; }
+                const show = i < stats.length;
+                if (typeof row.SetVisibility === "function") { row.SetVisibility(show); }
+                if (show && typeof row.FindControlByID === "function") {
+                    const txt = row.FindControlByID(CITY_ROLLOVER_MORE_INFO_TXT_BASE + i);
+                    if (txt && typeof txt.SetRawText === "function") {
+                        txt.SetRawText(String(stats[i]));
+                    }
+                }
+            }
+        }
+    }
+
+    const costCtrl = layout.FindControlByID(CITY_ROLLOVER_COST_ID);
+    if (costCtrl && typeof costCtrl.SetRawText === "function") {
+        const hasCost = meta.cost !== undefined && meta.cost !== null;
+        if (hasCost) {
+            costCtrl.SetRawText(String(meta.cost));
+            if (typeof costCtrl.SetVisibility === "function") { costCtrl.SetVisibility(true); }
+        } else if (typeof costCtrl.SetVisibility === "function") {
+            costCtrl.SetVisibility(false);
+        }
+    }
+    const upkeepCtrl = layout.FindControlByID(CITY_ROLLOVER_UPKEEP_ID);
+    const upkeepSep = layout.FindControlByID(CITY_ROLLOVER_UPKEEP_SEP_ID);
+    const hasUpkeep = meta.upkeep !== undefined && meta.upkeep !== null;
+    if (upkeepCtrl) {
+        if (hasUpkeep && typeof upkeepCtrl.SetRawText === "function") {
+            upkeepCtrl.SetRawText(String(meta.upkeep));
+            if (typeof upkeepCtrl.SetVisibility === "function") { upkeepCtrl.SetVisibility(true); }
+            if (upkeepCtrl.mParentControl && typeof upkeepCtrl.mParentControl.SetVisibility === "function") {
+                upkeepCtrl.mParentControl.SetVisibility(true);
+            }
+            if (upkeepSep && typeof upkeepSep.SetVisibility === "function") { upkeepSep.SetVisibility(true); }
+        } else {
+            if (typeof upkeepCtrl.SetVisibility === "function") { upkeepCtrl.SetVisibility(false); }
+            if (upkeepSep && typeof upkeepSep.SetVisibility === "function") { upkeepSep.SetVisibility(false); }
+        }
+    }
+
+    // Reposition layout directly above hovered card, clamped to client width.
+    const pos = typeof btn.GetAbsolutePosition === "function" ? btn.GetAbsolutePosition() : null;
+    if (pos && typeof layout.SetPosition === "function") {
+        const w = typeof layout.mWidth === "number" && layout.mWidth > 0 ? layout.mWidth : 280;
+        const h = typeof layout.mHeight === "number" && layout.mHeight > 40 ? layout.mHeight : 220;
+        const clientW = (scrui && typeof scrui.GetClientWidth === "function") ? scrui.GetClientWidth() : 1024;
+        let x = pos[0];
+        if (x + w > clientW) {
+            const shift = x + w - clientW;
+            x -= shift;
+            const arrow = layout.FindControlByID(CITY_ROLLOVER_ARROW_ID);
+            if (arrow && typeof arrow.SetPosition === "function") {
+                arrow.SetPosition((arrow.mLeft || 0) + shift, arrow.mTop || 0);
+            }
+        }
+        if (x < 4) { x = 4; }
+        layout.SetPosition(x, pos[1] - h - 5, w, h);
     }
 }
 
@@ -1112,10 +1369,9 @@ function ensureCityHandlerHooks(host: any, handler: any): void {
             const state = host.nativeDrawerCity;
             const rolloverBtn = self.mRolloverButton;
             const toolId = rolloverBtn ? rolloverBtn.mUserData : null;
-            if (toolId !== null && state && state.toolById && state.toolById[toolId]) {
-                if (self.mRolloverLayout && typeof self.mRolloverLayout.SetVisibility === "function") {
-                    self.mRolloverLayout.SetVisibility(false);
-                }
+            const info = (toolId !== null && state && state.toolById) ? state.toolById[toolId] : null;
+            if (info) {
+                showModToolRollover(self, info);
                 return;
             }
             if (typeof handler.__simoderOrigUpdateRollover === "function") {
@@ -1379,7 +1635,15 @@ function syncCityDrawer(
         const items = getItemsForActiveSubcategory(openPair, activeSubId);
         const sig = openPair.groupId + ":" + String(activeSubId || "") + ":" + JSON.stringify(items);
         if (sig !== state.lastItemsSig) {
-            populateNativeToolCards(state, handler, mgr, simcity, openPair, activeSubId);
+            const contentSig = itemsContentSignature(openPair.groupId, activeSubId, items);
+            if (
+                contentSig === state.lastItemsContentSig
+                && syncToolCardSelectionInPlace(state, handler, openPair, activeSubId, items)
+            ) {
+                state.lastItemsSig = sig;
+            } else {
+                populateNativeToolCards(state, handler, mgr, simcity, openPair, activeSubId);
+            }
         }
         mountOrUpdateSidePanel(host, doc, handler, state, openPair);
     }
