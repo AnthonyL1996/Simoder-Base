@@ -120,12 +120,9 @@ for (const entry of selector.files) {
 for (const rel of [providerPath, githubPath, updaterPath]) {
     assert.equal(seen.has(rel), true, rel + " must be selected for the payload");
 }
-// Base does not start from a package that lacks a script another script requires.
-for (const rel of fs.readdirSync(path.join(root, "scripts"), { recursive: true })) {
-    const script = "scripts/" + String(rel).replaceAll("\\", "/");
-    if (script.endsWith(".luau")) {
-        assert.equal(seen.has(script), true, script + " must be selected for the payload");
-    }
+// Every script ships: Base can't start when a script it requires is missing from the package.
+for (const script of listFiles("scripts").filter((file) => file.endsWith(".luau"))) {
+    assert.equal(seen.has(script), true, script + " must be selected for the payload");
 }
 assert.equal(seen.has("tests/updater.luau"), false, "tests must stay outside the payload");
 assert.equal(seen.has("tests/mods-ui-updates.luau"), false, "tests must stay outside the payload");
